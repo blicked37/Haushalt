@@ -104,7 +104,12 @@ select.in { appearance: auto; }
 textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 ui-monospace, Menlo, Consolas, monospace; }
 #pastePrev { font-size: 14px; } #pastePrev ul { margin: 4px 0 8px; padding-left: 18px; } #pastePrev h4 { margin: 10px 0 2px; }
 #pastePrev small { color: var(--mut); }
+.cam { position: relative; background: #000; border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; max-height: 42vh; width: 100%; }
+.cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cam .frame { position: absolute; left: 12%; right: 12%; top: 30%; bottom: 30%; border: 3px solid #8ef0b9; border-radius: 12px; box-shadow: 0 0 0 999px #0005; }
+.warnt { color: var(--warn); font-weight: 600; }
 #toast { position: fixed; left: 12px; right: 12px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 30; max-width: 560px; margin: 0 auto; background: #263129; color: #fff; border-radius: 12px; padding: 8px 8px 8px 14px; display: flex; align-items: center; gap: 10px; box-shadow: 0 6px 20px #0004; }
+body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); }
 #toastTxt { flex: 1; }
 #toastUndo { min-height: 40px; border: 0; background: none; color: #8ef0b9; font-weight: 700; padding: 0 10px; }
 #setup main { padding-top: 24px; }
@@ -148,6 +153,7 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
         <form id="ekForm" class="row">
           <input id="ekIn" class="in" placeholder="z. B. 2 Bananen, 500 g Pilze, Milch" autocomplete="off" enterkeyhint="done" aria-label="Artikel hinzufügen">
           <button class="btn" aria-label="Hinzufügen">＋</button>
+          <button class="btn sec" type="button" id="btnScan" aria-label="Strichcode scannen">📷</button>
         </form>
         <div id="ekSugg" class="sugg" hidden></div>
         <div id="ekLaeden" class="sugg laeden" hidden></div>
@@ -245,6 +251,20 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
   </div>
 </div>
 
+<div class="sheet" id="sh-scan" hidden role="dialog" aria-modal="true">
+  <h2><span>Scannen</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <div class="cam"><video id="scVideo" playsinline muted></video><div class="frame"></div></div>
+  <p class="hint" id="scMsg"></p>
+  <div id="scRes" hidden>
+    <input id="scName" class="in" style="width:100%" placeholder="Name, z. B. Räuchertofu" autocomplete="off" aria-label="Produktname">
+    <p class="hint" id="scInfo"></p>
+    <p class="hint warnt" id="scWarn" hidden></p>
+    <div id="scChips" class="sugg" hidden></div>
+    <div class="btns"><button class="btn" id="scWagen">🛒 In den Wagen</button><button class="btn sec" id="scListe">Auf die Liste</button></div>
+  </div>
+  <p class="hint" style="font-size:12px">Produktdaten: Open Food Facts. Bekannte Produkte landen beim nächsten Scan sofort im Wagen.</p>
+</div>
+
 <div class="sheet" id="sh-vorl" hidden role="dialog" aria-modal="true">
   <h2><span id="vTitle">Neue Vorliebe</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
@@ -265,6 +285,6 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

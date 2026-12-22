@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '4 (22.12.2026)';
+const VERSION = '5 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE = ['Kühlschrank', 'Tiefkühler', 'Vorrat'];
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -362,21 +362,87 @@ function saveEdit() {
   const ops = [{ t: 'set', col, id, merge: true, data }];
   const laden = $('edLaden').value.trim().replace(/\s+/g, ' '), notiz = $('edNotiz').value.trim(), a = S.artikel.get(id);
   if (laden || notiz) { if (laden !== (a?.laden || '') || notiz !== (a?.notiz || '')) ops.push({ t: 'set', col: 'artikel', id, merge: true, data: { name: a?.name || it.name, laden, notiz } }); }
-  else if (a && !a.stichwort) ops.push({ t: 'del', col: 'artikel', id });
+  else if (a && !a.stichwort && !(a.eans || []).length) ops.push({ t: 'del', col: 'artikel', id });
   else if (a) ops.push({ t: 'set', col: 'artikel', id, merge: true, data: { laden: '', notiz: '' } });
   commit(ops); closeSheet();
+}
+
+/* ---------- Scanner ---------- */
+let scanStop = null, scanCur = null, scanMod = null;
+const OFF_KAT = [['frozen', 'Tiefkühl'], ['beverage', 'Getränke'], ['drinks', 'Getränke'], ['dairies', 'Kühlregal'], ['cheese', 'Kühlregal'], ['yogurt', 'Kühlregal'], ['tofu', 'Kühlregal'], ['meat', 'Kühlregal'], ['sausage', 'Kühlregal'], ['bread', 'Brot'], ['fruit', 'Obst & Gemüse'], ['vegetable', 'Obst & Gemüse'], ['baking', 'Backen'], ['flour', 'Backen'], ['sugar', 'Backen'], ['hygiene', 'Drogerie & Haushalt'], ['cleaning', 'Drogerie & Haushalt'], ['pasta', 'Vorrat'], ['rice', 'Vorrat'], ['canned', 'Vorrat'], ['sauce', 'Vorrat'], ['spread', 'Vorrat'], ['snack', 'Vorrat'], ['cereal', 'Vorrat']];
+const katFromOff = cats => { for (const [k, v] of OFF_KAT) if ((cats || []).some(c => c.includes(k))) return v; return ''; };
+const idForEan = code => { for (const [id, a] of S.artikel) if ((a.eans || []).includes(code)) return id; return null; };
+const nameOf = id => S.einkauf.get(id)?.name || S.vorrat.get(id)?.name || S.artikel.get(id)?.name || hist[id]?.name || '';
+function markenWarnung(id, marke) {
+  if (!marke) return '';
+  const words = marke.toLowerCase().split(/[\s\-,&.]+/).filter(w => w.length >= 4);
+  return infoFor(id).notizen.find(n => /nicht|kein|ohne/i.test(n) && words.some(w => n.toLowerCase().includes(w))) || '';
+}
+function inDenWagen(id, data, code, wagen = true) {
+  const ex = S.einkauf.get(id), ops = [];
+  if (ex && ex.erledigt && wagen) { const n = /^\d+$/.test(ex.menge || '') ? +ex.menge + 1 : !ex.menge ? 2 : null; ops.push({ t: 'set', col: 'einkauf', id, merge: true, data: n ? { menge: String(n) } : { erledigt: true } }); }
+  else if (ex) ops.push({ t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: wagen } });
+  else ops.push({ t: 'set', col: 'einkauf', id, data: { name: data.name, menge: '', kategorie: data.kategorie || 'Sonstiges', erledigt: wagen } });
+  if (code) { const a = S.artikel.get(id); if (!(a?.eans || []).includes(code)) ops.push({ t: 'set', col: 'artikel', id, merge: true, data: { name: a?.name || data.name, eans: [...(a?.eans || []), code].slice(-20) } }); }
+  remember({ name: data.name, kategorie: data.kategorie }); saveHist();
+  commit(ops, (nameOf(id) || data.name) + (wagen ? ' im Wagen.' : ' auf der Liste.'));
+}
+async function openScan() {
+  openSheet('scan'); $('scRes').hidden = true; $('scMsg').textContent = 'Kamera startet …';
+  try {
+    scanMod = scanMod || await import('./scan.js?v=1');
+    scanStop = await scanMod.startScan($('scVideo'), onScan);
+    $('scMsg').textContent = 'Strichcode oder QR-Code ins Bild halten.';
+  } catch (e) {
+    console.error(e);
+    $('scMsg').textContent = e.name === 'NotAllowedError' ? 'Kein Kamera-Zugriff. Bitte in den Einstellungen des Browsers erlauben.' : 'Scanner startet nicht' + (navigator.onLine ? ': ' + (e.message || e.name) : ' – beim ersten Mal braucht er Internet.');
+  }
+}
+function stopScan() { if (scanStop) { scanStop(); scanStop = null; } scanCur = null; }
+async function onScan(code) {
+  if (scanCur && !$('scRes').hidden) return; // erst das aktuelle Produkt erledigen
+  navigator.vibrate?.(40);
+  const known = idForEan(code);
+  if (known) { inDenWagen(known, { name: nameOf(known) }, null); $('scMsg').textContent = '✓ ' + nameOf(known) + ' – weiter scannen …'; return; }
+  scanCur = { code }; $('scMsg').textContent = 'Suche Produkt …';
+  const p = navigator.onLine && scanMod ? await scanMod.lookup(code) : null;
+  if (!scanCur || scanCur.code !== code) return;
+  const name = p ? cap(p.name) : '';
+  scanCur = { code, p, kategorie: p ? katFromOff(p.cats) : '' };
+  $('scName').value = name;
+  $('scInfo').textContent = p ? [p.marke, p.menge].filter(Boolean).join(' · ') : (/^\d{8,14}$/.test(code) ? (navigator.onLine ? 'Produkt unbekannt – bitte Namen eintippen.' : 'Offline – bitte Namen eintippen.') : 'Code: ' + code.slice(0, 80));
+  // vorhandene Artikel, die im Produktnamen stecken (z. B. „Tofu“ in „Bio Räuchertofu“)
+  const pid = idOf(name), seen = new Set(), chips = [];
+  for (const src of [S.artikel, S.vorrat, S.einkauf]) src.forEach((x, id) => { if (id.length >= 3 && pid.includes(id) && id !== pid && !seen.has(id) && (x.name || nameOf(id))) { seen.add(id); chips.push(id); } });
+  Object.keys(hist).forEach(id => { if (id.length >= 3 && pid.includes(id) && id !== pid && !seen.has(id)) { seen.add(id); chips.push(id); } });
+  chips.sort((a, b) => b.length - a.length);
+  $('scChips').innerHTML = chips.slice(0, 4).map(id => `<button data-as="${esc(id)}">als „${esc(nameOf(id))}“</button>`).join('');
+  $('scChips').hidden = !chips.length;
+  scanWarn(); $('scRes').hidden = false; $('scMsg').textContent = 'Gefunden:';
+}
+function scanWarn() {
+  const id = idOf($('scName').value), w = markenWarnung(id, scanCur?.p?.marke) || (scanCur?.as ? markenWarnung(scanCur.as, scanCur?.p?.marke) : '');
+  $('scWarn').textContent = w ? '⚠ Laut eurer Vorliebe: ' + w : ''; $('scWarn').hidden = !w;
+}
+function scanTake(wagen, asId) {
+  if (!scanCur) return;
+  const name = cap($('scName').value); const id = asId || idOf(name);
+  if (!id) { toast('Bitte einen Namen eingeben.'); return; }
+  const kat = S.artikel.get(id)?.kategorie || hist[id]?.kategorie || S.vorrat.get(id)?.kategorie || scanCur.kategorie || 'Sonstiges';
+  inDenWagen(id, { name: asId ? nameOf(asId) : name, kategorie: kat }, scanCur.code, wagen);
+  scanCur = null; $('scRes').hidden = true; $('scMsg').textContent = 'Weiter scannen oder schließen.';
 }
 
 /* ---------- Fenster (Sheets) mit Zurück-Geste ---------- */
 let sheetOpen = null, ignorePop = false;
 function openSheet(name) {
   document.querySelectorAll('.sheet').forEach(s => s.hidden = s.id !== 'sh-' + name);
-  $('veil').hidden = false; sheetOpen = name; history.pushState({ sheet: name }, '');
+  $('veil').hidden = false; sheetOpen = name; document.body.classList.add('sheeton'); history.pushState({ sheet: name }, '');
   setTimeout(() => $('sh-' + name).querySelector('input,textarea,select')?.focus?.({ preventScroll: true }), 50);
-  if (name === 'edit') document.activeElement?.blur?.();
+  if (name === 'edit' || name === 'scan') document.activeElement?.blur?.();
 }
 function closeSheet(fromPop) {
-  if (!sheetOpen) return; sheetOpen = null; $('veil').hidden = true; document.querySelectorAll('.sheet').forEach(s => s.hidden = true);
+  if (!sheetOpen) return; if (sheetOpen === 'scan') stopScan(); sheetOpen = null; document.body.classList.remove('sheeton'); $('veil').hidden = true; document.querySelectorAll('.sheet').forEach(s => s.hidden = true);
   if (!fromPop && history.state?.sheet) { ignorePop = true; history.back(); }
 }
 addEventListener('popstate', () => { if (ignorePop) { ignorePop = false; return; } if (sheetOpen) closeSheet(true); });
@@ -448,6 +514,11 @@ function wire() {
     addEinkauf((rest ? rest + ',' : '') + (menge ? menge + ' ' : '') + b.dataset.sugg); $('ekIn').value = ''; renderSugg(); $('ekIn').focus();
   };
   $('btnFertig').onclick = einkaufFertig;
+  $('btnScan').onclick = openScan;
+  $('scName').oninput = scanWarn;
+  $('scWagen').onclick = () => scanTake(true);
+  $('scListe').onclick = () => scanTake(false);
+  $('scChips').onclick = e => { const b = e.target.closest('[data-as]'); if (b) scanTake(true, b.dataset.as); };
   $('ekLaeden').onclick = e => { const b = e.target.closest('[data-laden]'); if (!b) return; ladenFilter = b.dataset.laden; renderEinkauf(); };
   const listClick = e => {
     const b = e.target.closest('[data-act]'); if (!b) return; const li = b.closest('[data-id]'); if (!li) return;

@@ -1,0 +1,2 @@
+barcode-detector 3.2.6 (MIT, Ze-Zheng Wu) und zxing-wasm 3.1.9 (MIT) aus npm, unverändert.
+https://github.com/Sec-ant/barcode-detector · https://github.com/Sec-ant/zxing-wasm
