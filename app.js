@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '6 (22.12.2026)';
+const VERSION = '7 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE_STD = [{ id: 'k', name: 'Kühlschrank', icon: '🧊' }, { id: 't', name: 'Tiefkühler', icon: '❄️' }, { id: 'v', name: 'Vorrat', icon: '🥫' }];
 const ORTE_DOC = 'einstellungen-orte'; // eigene Orte liegen als artikel/einstellungen-orte (kein Regel-Update nötig)
@@ -151,15 +151,18 @@ function istLeer(id) {
 function aufgebraucht(id) { const v = S.vorrat.get(id); if (v) commit([{ t: 'del', col: 'vorrat', id }], v.name + ' entfernt.'); }
 
 /* ---------- Text-Format ---------- */
+// „Lidl, Edeka“ / „Lidl; Edeka“ / „Lidl/Edeka“ / "Lidl" "Edeka" → ['Lidl', 'Edeka']
+const splitLaeden = t => [...new Set(String(t || '').split(/[,;/|"„“]+|\s+(?:und|oder|&)\s+/i).map(x => cap(x.trim())).filter(Boolean))];
+const normLaeden = t => splitLaeden(t).join(', ');
 // Infos zu einem Artikel: eigener Eintrag + alle Vorlieben (stichwort), deren Begriff im Namen steckt (z. B. „schnitzel“ in „vegane-schnitzel“)
 function infoFor(id) {
-  const out = { laden: '', notizen: [], quellen: [] };
-  const add = (a, k) => { if (a.laden && !out.laden) out.laden = a.laden; if (a.notiz && !out.notizen.includes(a.notiz)) out.notizen.push(a.notiz); out.quellen.push(k); };
+  const out = { laeden: [], notizen: [], quellen: [] }; let eigene = false;
+  const add = (a, k) => { const l = splitLaeden(a.laden); if (l.length && !eigene) { for (const x of l) if (!out.laeden.includes(x)) out.laeden.push(x); if (k === id) eigene = true; } if (a.notiz && !out.notizen.includes(a.notiz)) out.notizen.push(a.notiz); out.quellen.push(k); };
   const own = S.artikel.get(id); if (own) add(own, id);
   S.artikel.forEach((a, k) => { if (a.stichwort && k !== id && k.length >= 3 && id.includes(k)) add(a, k); });
   return out;
 }
-const info = x => { const i = infoFor(idOf(x.name)); const t = [i.laden ? 'nur bei ' + i.laden : '', ...i.notizen].filter(Boolean).join(', '); return t ? ' [' + t.replace(/[\[\]\n]/g, ' ') + ']' : ''; };
+const info = x => { const i = infoFor(idOf(x.name)); const t = [i.laeden.length ? 'bei ' + i.laeden.join(' oder ') : '', ...i.notizen].filter(Boolean).join(', '); return t ? ' [' + t.replace(/[\[\]\n]/g, ' ') + ']' : ''; };
 function exportText(which) {
   const out = [];
   const vor = [...S.vorrat.values()];
@@ -232,7 +235,7 @@ function renderStatus() {
   $('dot').className = 'dot ' + (!navigator.onLine ? 'off' : status.pending || status.cache ? 'wait' : 'ok');
   $('dot').title = st; if ($('stTxt')) $('stTxt').textContent = st; void off;
 }
-function infoHTML(id) { const i = infoFor(id); return (i.laden ? `<span class="laden">📍 ${esc(i.laden)}</span>` : '') + i.notizen.map(n => `<span class="notiz">📝 ${esc(n)}</span>`).join(''); }
+function infoHTML(id) { const i = infoFor(id); return i.laeden.map(l => `<span class="laden">📍 ${esc(l)}</span>`).join('') + i.notizen.map(n => `<span class="notiz">📝 ${esc(n)}</span>`).join(''); }
 function itemRow(col, id, it, extra = '') {
   const done = col === 'einkauf' && it.erledigt;
   const bis = it.haltbarBis ? `<span class="bis ${it.haltbarBis < today() ? 'weg' : it.haltbarBis <= addDays(today(), 3) ? 'bald' : ''}">bis ${esc(fmtDate(it.haltbarBis))}</span>` : '';
@@ -244,11 +247,11 @@ function itemRow(col, id, it, extra = '') {
 }
 function renderEinkauf() {
   const alle = [...S.einkauf.entries()].map(([id, it]) => ({ id, ...it }));
-  const laeden = [...new Set(alle.map(x => infoFor(x.id).laden).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const laeden = [...new Set(alle.flatMap(x => infoFor(x.id).laeden))].sort((a, b) => a.localeCompare(b, 'de'));
   if (ladenFilter && !laeden.includes(ladenFilter)) ladenFilter = '';
   $('ekLaeden').hidden = !laeden.length;
   $('ekLaeden').innerHTML = laeden.length ? [['', 'Alle'], ...laeden.map(l => [l, '📍 ' + l])].map(([v, t]) => `<button data-laden="${esc(v)}" class="${v === ladenFilter ? 'on' : ''}">${esc(t)}</button>`).join('') : '';
-  const all = ladenFilter ? alle.filter(x => { const l = infoFor(x.id).laden; return !l || l === ladenFilter; }) : alle;
+  const all = ladenFilter ? alle.filter(x => { const l = infoFor(x.id).laeden; return !l.length || l.includes(ladenFilter); }) : alle;
   const open = all.filter(x => !x.erledigt), done = all.filter(x => x.erledigt).sort(byName);
   let h = '';
   if (ladenFilter) h += `<p class="hint">Zeigt Artikel für ${esc(ladenFilter)} und alle ohne festen Laden.</p>`;
@@ -274,7 +277,7 @@ function renderSugg() {
   Object.entries(hist).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).forEach(([id, h]) => add(id, h.name, h.kategorie, 0.5));
   S.vorrat.forEach((x, id) => add(id, x.name, x.kategorie, 0.5));
   const list = [...cand.values()].filter(c => !(S.einkauf.get(c.id) && !S.einkauf.get(c.id).erledigt)).sort((a, b) => a.r - b.r || a.name.length - b.name.length).slice(0, 8);
-  box.innerHTML = list.map(c => { const i = infoFor(c.id); const tip = [i.laden ? '📍 ' + i.laden : '', i.notizen[0] || ''].filter(Boolean).join(' · ');
+  box.innerHTML = list.map(c => { const i = infoFor(c.id); const tip = [i.laeden.length ? '📍 ' + i.laeden.join(', ') : '', i.notizen[0] || ''].filter(Boolean).join(' · ');
     return `<button data-sugg="${esc(c.name)}"><b>${esc(c.name)}</b>${tip ? `<small>${esc(tip.length > 40 ? tip.slice(0, 38) + '…' : tip)}</small>` : c.kat ? `<small>${esc(c.kat)}</small>` : ''}</button>`; }).join('');
   box.hidden = !list.length;
 }
@@ -310,7 +313,7 @@ function renderZuhause() {
 }
 function renderVorl() {
   const list = [...S.artikel.entries()].map(([id, a]) => ({ id, ...a })).filter(a => a.laden || a.notiz).sort((a, b) => (b.stichwort ? 1 : 0) - (a.stichwort ? 1 : 0) || byName(a, b));
-  $('vorlList').innerHTML = list.length ? `<ul class="list">${list.map(a => `<li class="it" data-vorl="${esc(a.id)}"><button class="itx" data-act="vedit"><span class="nm">${esc(a.name)}</span>${a.stichwort ? '<span class="ort">alles mit „' + esc(a.name) + '“</span>' : ''}${a.laden ? `<span class="laden">📍 ${esc(a.laden)}</span>` : ''}${a.notiz ? `<span class="notiz">📝 ${esc(a.notiz)}</span>` : ''}</button><button class="more" data-act="vedit" aria-label="Bearbeiten">⋯</button></li>`).join('')}</ul>` : '<p class="hint">Noch keine Vorlieben.</p>';
+  $('vorlList').innerHTML = list.length ? `<ul class="list">${list.map(a => `<li class="it" data-vorl="${esc(a.id)}"><button class="itx" data-act="vedit"><span class="nm">${esc(a.name)}</span>${a.stichwort ? '<span class="ort">alles mit „' + esc(a.name) + '“</span>' : ''}${splitLaeden(a.laden).map(l => `<span class="laden">📍 ${esc(l)}</span>`).join('')}${a.notiz ? `<span class="notiz">📝 ${esc(a.notiz)}</span>` : ''}</button><button class="more" data-act="vedit" aria-label="Bearbeiten">⋯</button></li>`).join('')}</ul>` : '<p class="hint">Noch keine Vorlieben.</p>';
 }
 let vedit = null;
 function openVorl(id) {
@@ -326,7 +329,7 @@ function saveVorl() {
   const name = cap($('vName').value), id = vedit || idOf(name);
   if (!id) { toast('Bitte einen Begriff eingeben.'); return; }
   if ($('vStich').checked && id.length < 3) { toast('Für „alles mit …“ bitte mindestens 3 Buchstaben.'); return; }
-  const laden = $('vLaden').value.trim().replace(/\s+/g, ' '), notiz = $('vNotiz').value.trim();
+  const laden = normLaeden($('vLaden').value), notiz = $('vNotiz').value.trim();
   if (!laden && !notiz) { toast('Bitte Laden oder Notiz eintragen.'); return; }
   commit([{ t: 'set', col: 'artikel', id, merge: true, data: { name: S.artikel.get(id)?.name || name, laden, notiz, kategorie: $('vKat').value, stichwort: $('vStich').checked } }]);
   closeSheet(); toast('Vorliebe gespeichert.');
@@ -386,7 +389,7 @@ function openEdit(col, id) {
   $('edVorl').innerHTML = fremd.length ? 'Aus deinen Vorlieben: ' + fremd.map(v => `<b>${esc(v.name)}</b>${v.laden ? ' 📍 ' + esc(v.laden) : ''}${v.notiz ? ' – ' + esc(v.notiz) : ''}`).join('; ') : '';
   $('edVorl').hidden = !fremd.length;
   $('edLaden').value = a.laden || ''; $('edNotiz').value = a.notiz || '';
-  $('ladenList').innerHTML = [...new Set(['Lidl', 'Aldi', 'Rewe', 'Edeka', 'Kaufland', 'Netto', 'Penny', 'dm', 'Rossmann', ...[...S.artikel.values()].map(x => x.laden).filter(Boolean)])].map(l => `<option value="${esc(l)}">`).join('');
+  $('ladenList').innerHTML = [...new Set(['Lidl', 'Aldi', 'Rewe', 'Edeka', 'Kaufland', 'Netto', 'Penny', 'dm', 'Rossmann', ...[...S.artikel.values()].flatMap(x => splitLaeden(x.laden))])].map(l => `<option value="${esc(l)}">`).join('');
   $('edLeer').hidden = !isV; $('edAuf').hidden = !isV || !!it.immerDa;
   $('edDel').textContent = isV ? '🗑 Ganz löschen' : '🗑 Von der Liste löschen';
   $('edDel').hidden = isV && !it.immerDa;
@@ -398,7 +401,7 @@ function saveEdit() {
   if (col === 'vorrat') { data.ort = $('edOrt').value; data.haltbarBis = $('edBis').value || ''; data.immerDa = $('edGrund').checked; }
   remember({ name: it.name, ...data }); saveHist();
   const ops = [{ t: 'set', col, id, merge: true, data }];
-  const laden = $('edLaden').value.trim().replace(/\s+/g, ' '), notiz = $('edNotiz').value.trim(), a = S.artikel.get(id);
+  const laden = normLaeden($('edLaden').value), notiz = $('edNotiz').value.trim(), a = S.artikel.get(id);
   if (laden || notiz) { if (laden !== (a?.laden || '') || notiz !== (a?.notiz || '')) ops.push({ t: 'set', col: 'artikel', id, merge: true, data: { name: a?.name || it.name, laden, notiz } }); }
   else if (a && !a.stichwort && !(a.eans || []).length) ops.push({ t: 'del', col: 'artikel', id });
   else if (a) ops.push({ t: 'set', col: 'artikel', id, merge: true, data: { laden: '', notiz: '' } });

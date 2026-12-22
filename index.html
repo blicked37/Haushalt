@@ -246,7 +246,7 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
   <label class="f" for="edMenge">Menge</label><input id="edMenge" class="in" placeholder="z. B. 500 g, 2 Packungen" autocomplete="off">
   <label class="f" for="edKat">Kategorie</label><select id="edKat" class="in"></select>
   <p class="hint" id="edVorl" hidden></p>
-  <label class="f" for="edLaden">Gibt es nur bei (Laden, freiwillig)</label><input id="edLaden" class="in" list="ladenList" placeholder="z. B. Lidl" autocomplete="off"><datalist id="ladenList"></datalist>
+  <label class="f" for="edLaden">Gibt es bei (Läden mit Komma trennen, freiwillig)</label><input id="edLaden" class="in" list="ladenList" placeholder="z. B. Lidl, Edeka" autocomplete="off"><datalist id="ladenList"></datalist>
   <label class="f" for="edNotiz">Notiz (bleibt fest am Artikel)</label><textarea id="edNotiz" class="in" rows="2" style="min-height:64px;font:inherit" placeholder="z. B. nur die Sorte mit dem grünen Deckel"></textarea>
   <div id="edVorrat">
     <label class="f" for="edOrt">Ort</label><select id="edOrt" class="in"></select>
@@ -288,7 +288,7 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
   <h2><span id="vTitle">Neue Vorliebe</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
   <label class="chkl"><input type="checkbox" id="vStich" checked> Gilt für alles, was das Wort enthält (z. B. „Vegane Schnitzel“, „Räuchertofu“)</label>
-  <label class="f" for="vLaden">Laden (freiwillig)</label><input id="vLaden" class="in" list="ladenList2" placeholder="z. B. Lidl" autocomplete="off"><datalist id="ladenList2"></datalist>
+  <label class="f" for="vLaden">Läden (mit Komma trennen, freiwillig)</label><input id="vLaden" class="in" list="ladenList2" placeholder="z. B. Lidl, Edeka" autocomplete="off"><datalist id="ladenList2"></datalist>
   <label class="f" for="vKat">Kategorie beim Eintragen (freiwillig)</label><select id="vKat" class="in"></select>
   <label class="f" for="vNotiz">Notiz</label><textarea id="vNotiz" class="in" rows="2" style="min-height:64px;font:inherit" placeholder="z. B. nur den Räuchertofu / nicht von Rügenwalder Mühle"></textarea>
   <div class="btns"><button class="btn wide" id="vSave">Speichern</button><button class="btn danger" id="vDel" hidden>🗑 Löschen</button></div>
@@ -304,6 +304,6 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=6"></script>
+<script type="module" src="app.js?v=7"></script>
 </body>
 </html>
