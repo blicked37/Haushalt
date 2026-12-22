@@ -177,6 +177,12 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
         <p class="hint">Wer diesen Code hat, kann eure Liste mitlesen und mitschreiben. Nur an Leute geben, die mitmachen sollen. Beitreten: App öffnen → „Mit Code beitreten“.</p>
       </div>
       <div class="card">
+        <h2>Vorlieben</h2>
+        <p class="hint">Feste Hinweise, die automatisch an Artikeln erscheinen – z. B. „Tofu: nur Räuchertofu von Lidl“ oder „Schnitzel: nicht von Rügenwalder Mühle“. Mit „alles mit …“ gilt der Hinweis für jeden Artikel, der das Wort enthält.</p>
+        <div id="vorlList"></div>
+        <button class="btn wide" id="btnVorlNeu" style="margin-top:10px">＋ Neue Vorliebe</button>
+      </div>
+      <div class="card">
         <h2>Abgleich</h2>
         <p><span id="stTxt"></span></p>
         <p class="hint" id="cnt"></p>
@@ -222,6 +228,7 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
   <h2><span id="edTitle"></span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <label class="f" for="edMenge">Menge</label><input id="edMenge" class="in" placeholder="z. B. 500 g, 2 Packungen" autocomplete="off">
   <label class="f" for="edKat">Kategorie</label><select id="edKat" class="in"></select>
+  <p class="hint" id="edVorl" hidden></p>
   <label class="f" for="edLaden">Gibt es nur bei (Laden, freiwillig)</label><input id="edLaden" class="in" list="ladenList" placeholder="z. B. Lidl" autocomplete="off"><datalist id="ladenList"></datalist>
   <label class="f" for="edNotiz">Notiz (bleibt fest am Artikel)</label><textarea id="edNotiz" class="in" rows="2" style="min-height:64px;font:inherit" placeholder="z. B. nur die Sorte mit dem grünen Deckel"></textarea>
   <div id="edVorrat">
@@ -237,6 +244,15 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
   </div>
 </div>
 
+<div class="sheet" id="sh-vorl" hidden role="dialog" aria-modal="true">
+  <h2><span id="vTitle">Neue Vorliebe</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
+  <label class="chkl"><input type="checkbox" id="vStich" checked> Gilt für alles, was das Wort enthält (z. B. „Vegane Schnitzel“, „Räuchertofu“)</label>
+  <label class="f" for="vLaden">Laden (freiwillig)</label><input id="vLaden" class="in" list="ladenList2" placeholder="z. B. Lidl" autocomplete="off"><datalist id="ladenList2"></datalist>
+  <label class="f" for="vNotiz">Notiz</label><textarea id="vNotiz" class="in" rows="2" style="min-height:64px;font:inherit" placeholder="z. B. nur den Räuchertofu / nicht von Rügenwalder Mühle"></textarea>
+  <div class="btns"><button class="btn wide" id="vSave">Speichern</button><button class="btn danger" id="vDel" hidden>🗑 Löschen</button></div>
+</div>
+
 <div class="sheet" id="sh-paste" hidden role="dialog" aria-modal="true">
   <h2><span>Text einfügen</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <p class="hint">Format: Überschriften <b># Zuhause</b>, <b># Grundvorrat</b>, <b># Einkauf</b>, darunter je Zeile <i>Name; Menge; Kategorie; Ort</i> (Menge und Kategorie dürfen fehlen, der Ort nur bei Zuhause). Gleichnamige Einträge werden aktualisiert.</p>
@@ -247,6 +263,6 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=2"></script>
+<script type="module" src="app.js?v=3"></script>
 </body>
 </html>
