@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '3 (22.12.2026)';
+const VERSION = '4 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE = ['Kühlschrank', 'Tiefkühler', 'Vorrat'];
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -100,7 +100,7 @@ function addEinkauf(text) {
     else if (ex) o = { t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: false, menge: menge || ex.menge || '' } };
     else {
       const h = hist[id], v = S.vorrat.get(id);
-      o = { t: 'set', col: 'einkauf', id, data: { name: h?.name && !/\d/.test(name) ? h.name : name, menge, kategorie: h?.kategorie || v?.kategorie || 'Sonstiges', erledigt: false } };
+      o = { t: 'set', col: 'einkauf', id, data: { name: h?.name && !/\d/.test(name) ? h.name : name, menge, kategorie: S.artikel.get(id)?.kategorie || h?.kategorie || v?.kategorie || 'Sonstiges', erledigt: false } };
     }
     seen.set(id, o); ops.push(o);
   }
@@ -263,13 +263,15 @@ function renderSugg() {
   const v = $('ekIn').value, last = v.split(/[,\n]/).pop().trim();
   const box = $('ekSugg');
   if (last.length < 1) { box.innerHTML = ''; box.hidden = true; return; }
-  const q = splitMenge(last).name.toLowerCase(), qi = idOf(q);
+  const q = splitMenge(last).name.toLowerCase();
   const cand = new Map();
-  const add = (id, name, kat) => { if (!cand.has(id) && name.toLowerCase().includes(q)) cand.set(id, { id, name, kat }); };
-  Object.entries(hist).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).forEach(([id, h]) => add(id, h.name, h.kategorie));
-  S.vorrat.forEach((x, id) => add(id, x.name, x.kategorie));
-  const list = [...cand.values()].filter(c => !(S.einkauf.get(c.id) && !S.einkauf.get(c.id).erledigt)).slice(0, 8); void qi;
-  box.innerHTML = list.map(c => `<button data-sugg="${esc(c.name)}">${esc(c.name)}${c.kat ? `<small>${esc(c.kat)}</small>` : ''}</button>`).join('');
+  const add = (id, name, kat, rank) => { if (!id || !name) return; const n = name.toLowerCase(); if (!n.includes(q)) return; const r = (n.startsWith(q) || n.split(/\s+/).some(w => w.startsWith(q)) ? 0 : 1) + rank; const c = cand.get(id); if (!c || c.r > r) cand.set(id, { id, name, kat: kat || c?.kat, r }); };
+  S.artikel.forEach((a, id) => { if (a.laden || a.notiz) add(id, a.name, hist[id]?.kategorie || S.vorrat.get(id)?.kategorie, 0); }); // Vorlieben und gespeicherte Artikel zuerst
+  Object.entries(hist).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).forEach(([id, h]) => add(id, h.name, h.kategorie, 0.5));
+  S.vorrat.forEach((x, id) => add(id, x.name, x.kategorie, 0.5));
+  const list = [...cand.values()].filter(c => !(S.einkauf.get(c.id) && !S.einkauf.get(c.id).erledigt)).sort((a, b) => a.r - b.r || a.name.length - b.name.length).slice(0, 8);
+  box.innerHTML = list.map(c => { const i = infoFor(c.id); const tip = [i.laden ? '📍 ' + i.laden : '', i.notizen[0] || ''].filter(Boolean).join(' · ');
+    return `<button data-sugg="${esc(c.name)}"><b>${esc(c.name)}</b>${tip ? `<small>${esc(tip.length > 40 ? tip.slice(0, 38) + '…' : tip)}</small>` : c.kat ? `<small>${esc(c.kat)}</small>` : ''}</button>`; }).join('');
   box.hidden = !list.length;
 }
 function renderZuhause() {
@@ -306,6 +308,7 @@ function openVorl(id) {
   const a = id ? S.artikel.get(id) : null; vedit = id || null;
   $('vName').value = a?.name || ''; $('vName').disabled = !!a; $('vStich').checked = a ? !!a.stichwort : true;
   $('vLaden').value = a?.laden || ''; $('vNotiz').value = a?.notiz || ''; $('vDel').hidden = !a;
+  $('vKat').innerHTML = '<option value="">– keine –</option>' + KAT.map(k => `<option ${k === a?.kategorie ? 'selected' : ''}>${esc(k)}</option>`).join('');
   $('vTitle').textContent = a ? 'Vorliebe bearbeiten' : 'Neue Vorliebe';
   $('ladenList2').innerHTML = $('ladenList').innerHTML || ['Lidl', 'Aldi', 'Rewe', 'Edeka', 'Kaufland', 'Netto', 'Penny', 'dm', 'Rossmann'].map(l => `<option value="${l}">`).join('');
   openSheet('vorl');
@@ -316,7 +319,7 @@ function saveVorl() {
   if ($('vStich').checked && id.length < 3) { toast('Für „alles mit …“ bitte mindestens 3 Buchstaben.'); return; }
   const laden = $('vLaden').value.trim().replace(/\s+/g, ' '), notiz = $('vNotiz').value.trim();
   if (!laden && !notiz) { toast('Bitte Laden oder Notiz eintragen.'); return; }
-  commit([{ t: 'set', col: 'artikel', id, merge: true, data: { name: S.artikel.get(id)?.name || name, laden, notiz, stichwort: $('vStich').checked } }]);
+  commit([{ t: 'set', col: 'artikel', id, merge: true, data: { name: S.artikel.get(id)?.name || name, laden, notiz, kategorie: $('vKat').value, stichwort: $('vStich').checked } }]);
   closeSheet(); toast('Vorliebe gespeichert.');
 }
 function renderMehr() {

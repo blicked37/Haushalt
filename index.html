@@ -40,6 +40,7 @@ main { max-width: 680px; margin: 0 auto; padding: 12px; }
 .sugg { display: flex; gap: 6px; overflow-x: auto; padding-top: 8px; scrollbar-width: none; }
 .sugg button { flex: none; min-height: 36px; border: 1px solid var(--line); background: var(--card); border-radius: 18px; padding: 4px 12px; }
 .sugg small { color: var(--mut); margin-left: 6px; font-size: 12px; }
+.sugg b { font-weight: 600; }
 h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .6px; color: var(--mut); margin: 18px 4px 6px; }
 h3 small { font-weight: 400; margin-left: 4px; }
 h3.warn { color: var(--warn); }
@@ -249,6 +250,7 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
   <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
   <label class="chkl"><input type="checkbox" id="vStich" checked> Gilt für alles, was das Wort enthält (z. B. „Vegane Schnitzel“, „Räuchertofu“)</label>
   <label class="f" for="vLaden">Laden (freiwillig)</label><input id="vLaden" class="in" list="ladenList2" placeholder="z. B. Lidl" autocomplete="off"><datalist id="ladenList2"></datalist>
+  <label class="f" for="vKat">Kategorie beim Eintragen (freiwillig)</label><select id="vKat" class="in"></select>
   <label class="f" for="vNotiz">Notiz</label><textarea id="vNotiz" class="in" rows="2" style="min-height:64px;font:inherit" placeholder="z. B. nur den Räuchertofu / nicht von Rügenwalder Mühle"></textarea>
   <div class="btns"><button class="btn wide" id="vSave">Speichern</button><button class="btn danger" id="vDel" hidden>🗑 Löschen</button></div>
 </div>
@@ -263,6 +265,6 @@ textarea.in { width: 100%; min-height: 160px; resize: vertical; font: 14px/1.4 u
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>

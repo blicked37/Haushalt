@@ -1,7 +1,7 @@
 // Haushalt – Service Worker: zuerst aus dem Cache, im Hintergrund aktualisieren.
 // Alle Apps unter blicked37.github.io teilen sich den Speicher → nur eigene Caches (ek-…) anfassen!
-const CACHE = 'ek-v3';
-const FILES = ['./', 'index.html', 'app.js?v=3', 'config.js?v=2', 'backend-firebase.js?v=1', 'manifest.webmanifest',
+const CACHE = 'ek-v4';
+const FILES = ['./', 'index.html', 'app.js?v=4', 'config.js?v=2', 'backend-firebase.js?v=1', 'manifest.webmanifest',
   'vendor/firebase/firebase-app.js', 'vendor/firebase/firebase-auth.js', 'vendor/firebase/firebase-firestore.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
