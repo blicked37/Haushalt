@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
-import { firebaseConfig } from './config.js?v=1';
+import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '1 (22.12.2026)';
+const VERSION = '2 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE = ['Kühlschrank', 'Tiefkühler', 'Vorrat'];
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
