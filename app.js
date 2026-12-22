@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '7 (22.12.2026)';
+const VERSION = '8 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE_STD = [{ id: 'k', name: 'Kühlschrank', icon: '🧊' }, { id: 't', name: 'Tiefkühler', icon: '❄️' }, { id: 'v', name: 'Vorrat', icon: '🥫' }];
 const ORTE_DOC = 'einstellungen-orte'; // eigene Orte liegen als artikel/einstellungen-orte (kein Regel-Update nötig)
@@ -31,7 +31,7 @@ const katIdx = k => { const i = KAT.indexOf(k); return i < 0 ? KAT.length - 1 : 
 const byName = (a, b) => a.name.localeCompare(b.name, 'de');
 
 // „2 Bananen“, „500 g Pilze“, „2 Packungen Tofu“ → { menge, name }
-const UNITS = 'kg|g|mg|liter|ml|cl|l|stück|stk|packungen|packung|pckg|pck|pkg|pack|dosen|dose|flaschen|flasche|becher|bund|gläser|glas|beutel|netze|netz|tüten|tüte|kisten|kiste|tafeln|tafel|scheiben|scheibe|köpfe|kopf|rollen|rolle|stangen|stange';
+const UNITS = 'kg|g|mg|liter|ml|cl|l|stück|stk|packungen|packung|pckg|pck|pkg|pack|dosen|dose|flaschen|flasche|becher|bund|gläser|glas|beutel|netze|netz|tüten|tüte|kisten|kiste|tafeln|tafel|scheiben|scheibe|köpfe|kopf|rollen|rolle|stangen|stange|el|tl|essl[öo]ffel|teel[öo]ffel|prisen|prise|msp|zehen|zehe|handvoll|tassen|tasse|schuss|spritzer|w[üu]rfel|blätter|blatt|zweige|zweig';
 const RE_MENGE = new RegExp('^((?:\\d+(?:[.,]\\d+)?|½|¼|¾|ein(?:e|en)?|halbe?s?)\\s*(?:x\\s*)?(?:(?:' + UNITS + ')\\.?(?=\\s))?)\\s+(.+)$', 'i');
 function splitMenge(txt) {
   txt = String(txt).trim().replace(/\s+/g, ' ');
@@ -225,9 +225,10 @@ let tab = ls.get('ek_tab', 'einkauf'), suche = '', ladenFilter = '';
 function render() {
   if (!$('main')) return;
   document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  ['einkauf', 'zuhause', 'mehr'].forEach(t => { $('pg-' + t).hidden = t !== tab; });
+  ['einkauf', 'zuhause', 'rezepte', 'mehr'].forEach(t => { $('pg-' + t).hidden = t !== tab; });
   renderStatus();
-  if (tab === 'einkauf') renderEinkauf(); else if (tab === 'zuhause') renderZuhause(); else renderMehr();
+  if (tab === 'einkauf') renderEinkauf(); else if (tab === 'zuhause') renderZuhause(); else if (tab === 'rezepte') renderRezepte(); else renderMehr();
+  if (sheetOpen === 'rview' && rview) drawRview();
 }
 function renderStatus() {
   const off = !navigator.onLine || (status.cache && !S.loaded);
@@ -368,6 +369,99 @@ function saveOrte() {
   });
   ops.unshift({ t: 'set', col: 'artikel', id: ORTE_DOC, data: { name: 'Orte (Einstellung)', orte: orteEdit.map(({ id, name, icon }) => ({ id, name, icon })) } });
   closeSheet(); commit(ops, 'Orte gespeichert' + (ops.length > 1 ? ', ' + (ops.length - 1) + ' Artikel umsortiert.' : '.'));
+}
+
+/* ---------- Rezepte (liegen als artikel/rezept-… mit typ 'rezept', Kategorien in artikel/einstellungen-rezeptkategorien) ---------- */
+const RKAT_DOC = 'einstellungen-rezeptkategorien';
+const RKAT_STD = [{ id: 'vor', name: 'Vorspeisen', icon: '🥗' }, { id: 'haupt', name: 'Hauptgerichte', icon: '🍝' }, { id: 'nach', name: 'Nachspeisen', icon: '🍰' }, { id: 'drink', name: 'Getränke', icon: '🍹' }];
+const rkatList = () => { const k = S.artikel.get(RKAT_DOC)?.kategorien; return Array.isArray(k) && k.length ? k : RKAT_STD; };
+const rezepte = () => [...S.artikel.entries()].filter(([, a]) => a.typ === 'rezept').map(([id, a]) => ({ id, ...a }));
+const zuHause = name => { const id = idOf(name), v = S.vorrat.get(id); if (v) return true; for (const [vid, x] of S.vorrat) if (!x.immerDa && vid.length >= 3 && (id.includes(vid) || vid.includes(id))) return true; return S.vorrat.get(id)?.immerDa || false; };
+const aufListe = name => { const e = S.einkauf.get(idOf(name)); return !!e && !e.erledigt; };
+let rkat = ls.get('ek_rkat', ''), rsuche = '';
+function renderRezepte() {
+  const ks = rkatList(); if (rkat && !ks.some(k => k.id === rkat)) rkat = '';
+  $('rzKats').innerHTML = [['', 'Alle'], ...ks.map(k => [k.id, k.icon + ' ' + k.name])].map(([v, t]) => `<button data-rk="${esc(v)}" class="${v === rkat ? 'on' : ''}">${esc(t)}</button>`).join('');
+  const q = rsuche.trim().toLowerCase();
+  const list = rezepte().filter(r => (!rkat || r.kat === rkat) && (!q || r.name.toLowerCase().includes(q) || (r.zutaten || []).some(z => z.name.toLowerCase().includes(q)))).sort(byName);
+  let h = '';
+  if (!list.length) h = `<p class="leer">${q ? 'Nichts gefunden.' : S.loaded ? 'Noch keine Rezepte' + (rkat ? ' in dieser Kategorie' : '') + '. Mit „＋ Rezept“ anlegen.' : 'Lade …'}</p>`;
+  const groups = rkat ? [ks.find(k => k.id === rkat)] : [...ks, { id: '', name: 'Ohne Kategorie', icon: '📖' }];
+  for (const k of groups) {
+    const g = list.filter(r => k.id ? r.kat === k.id : !ks.some(x => x.id === r.kat)); if (!g.length) continue;
+    h += `<h3>${esc(k.icon + ' ' + k.name)} <small>${g.length}</small></h3><ul class="list">${g.map(r => {
+      const z = r.zutaten || [], da = z.filter(x => zuHause(x.name)).length;
+      return `<li class="it" data-rz="${esc(r.id)}"><button class="itx" data-act="rview"><span class="nm">${esc(r.name)}</span><span class="mg">${z.length ? da + ' von ' + z.length + ' Zutaten da' : 'keine Zutaten'}</span>${r.portionen ? `<span class="ort">${esc(r.portionen)} Portionen</span>` : ''}</button><button class="more" data-act="redit" aria-label="Bearbeiten">⋯</button></li>`;
+    }).join('')}</ul>`;
+  }
+  $('rzList').innerHTML = h;
+}
+// Ansicht: Zutaten zum Ankreuzen → Einkaufszettel
+let rview = null, rsel = new Set();
+function openRview(id) { const r = S.artikel.get(id); if (!r) return; rview = id; rsel = new Set((r.zutaten || []).map((z, i) => !zuHause(z.name) && !aufListe(z.name) ? i : -1).filter(i => i >= 0)); drawRview(); openSheet('rview'); }
+function drawRview() {
+  const r = S.artikel.get(rview); if (!r) { closeSheet(); return; }
+  const k = rkatList().find(x => x.id === r.kat);
+  $('rvTitle').textContent = r.name;
+  $('rvMeta').textContent = [k ? k.icon + ' ' + k.name : '', r.portionen ? r.portionen + ' Portionen' : ''].filter(Boolean).join(' · ');
+  const z = r.zutaten || [];
+  $('rvZutaten').innerHTML = z.length ? `<ul class="list">${z.map((x, i) => {
+    const da = zuHause(x.name), auf = aufListe(x.name);
+    return `<li class="it${rsel.has(i) ? '' : ' off'}" data-zi="${i}"><button class="chk${rsel.has(i) ? ' sel' : ''}" aria-label="${rsel.has(i) ? 'Nicht mitnehmen' : 'Auf den Einkaufszettel'}">${rsel.has(i) ? '✓' : ''}</button><button class="itx" data-zt="${i}"><span class="nm">${esc(x.name)}</span>${x.menge ? `<span class="mg">${esc(x.menge)}</span>` : ''}${da ? '<span class="auf">🏠 zu Hause</span>' : ''}${auf ? '<span class="auf">🛒 schon auf der Liste</span>' : ''}${infoHTML(idOf(x.name))}</button></li>`;
+  }).join('')}</ul>` : '<p class="hint">Noch keine Zutaten eingetragen.</p>';
+  $('rvAdd').disabled = !rsel.size; $('rvAdd').textContent = rsel.size ? `🛒 ${rsel.size} ${rsel.size === 1 ? 'Zutat' : 'Zutaten'} auf den Einkaufszettel` : 'Nichts ausgewählt';
+  $('rvAnl').hidden = !r.anleitung; $('rvAnl').textContent = r.anleitung || '';
+  $('rvHinweis').hidden = !r.hinweis; $('rvHinweis').textContent = r.hinweis ? '📝 ' + r.hinweis : '';
+}
+function rezeptAufListe() {
+  const r = S.artikel.get(rview); if (!r) return;
+  const ops = [];
+  for (const i of rsel) {
+    const z = (r.zutaten || [])[i]; if (!z) continue; const id = idOf(z.name); if (!id) continue;
+    const ex = S.einkauf.get(id), prev = ops.find(o => o.col === 'einkauf' && o.id === id);
+    if (prev) { prev.data.menge = mergeMenge(prev.data.menge, z.menge); continue; }
+    if (ex && !ex.erledigt) ops.push({ t: 'set', col: 'einkauf', id, merge: true, data: { menge: mergeMenge(ex.menge, z.menge) } });
+    else if (ex) ops.push({ t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: false, menge: z.menge || '' } });
+    else ops.push({ t: 'set', col: 'einkauf', id, data: { name: hist[id]?.name || z.name, menge: z.menge || '', kategorie: S.artikel.get(id)?.kategorie || hist[id]?.kategorie || S.vorrat.get(id)?.kategorie || 'Sonstiges', erledigt: false } });
+  }
+  closeSheet(); commit(ops, ops.length + (ops.length === 1 ? ' Zutat' : ' Zutaten') + ' für „' + r.name + '“ auf dem Einkaufszettel.');
+}
+// Bearbeiten
+let redit = null;
+function openRedit(id) {
+  const r = id ? S.artikel.get(id) : null; redit = id || null;
+  $('reTitle').textContent = r ? 'Rezept bearbeiten' : 'Neues Rezept';
+  $('reName').value = r?.name || ''; $('rePort').value = r?.portionen || '';
+  $('reKat').innerHTML = rkatList().map(k => `<option value="${esc(k.id)}" ${k.id === (r?.kat || rkat || rkatList()[0].id) ? 'selected' : ''}>${esc(k.icon + ' ' + k.name)}</option>`).join('');
+  $('reZut').value = (r?.zutaten || []).map(z => (z.menge ? z.menge + ' ' : '') + z.name).join('\n');
+  $('reAnl').value = r?.anleitung || ''; $('reHinweis').value = r?.hinweis || ''; $('reDel').hidden = !r;
+  openSheet('redit');
+}
+function saveRedit() {
+  const name = cap($('reName').value); if (!name) { toast('Bitte einen Namen eingeben.'); return; }
+  const zutaten = $('reZut').value.split(/\n|,(?![^(]*\))/).map(x => x.trim().replace(/^[-*•]\s*/, '')).filter(Boolean).map(splitMenge).filter(z => idOf(z.name)).slice(0, 80);
+  const id = redit || 'rezept-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  zutaten.forEach(z => remember({ name: z.name })); saveHist();
+  commit([{ t: 'set', col: 'artikel', id, data: { typ: 'rezept', name, kat: $('reKat').value, portionen: $('rePort').value.trim(), zutaten, anleitung: $('reAnl').value.trim(), hinweis: $('reHinweis').value.trim() } }]);
+  closeSheet(); toast('Rezept gespeichert.');
+}
+function copyRezept() {
+  const r = S.artikel.get(rview); if (!r) return;
+  copy(['# ' + r.name + (r.portionen ? ' (' + r.portionen + ' Portionen)' : ''), ...(r.zutaten || []).map(z => '- ' + (z.menge ? z.menge + ' ' : '') + z.name), r.anleitung ? '\n' + r.anleitung : '', r.hinweis ? '\nHinweis: ' + r.hinweis : ''].filter(Boolean).join('\n'), 'Rezept');
+}
+// Kategorien verwalten
+let rkEdit = [];
+function openRkat() { rkEdit = rkatList().map(k => ({ ...k })); drawRkat(); openSheet('rkat'); }
+function drawRkat() {
+  $('rkList').innerHTML = rkEdit.map((k, i) => { const n = rezepte().filter(r => r.kat === k.id).length;
+    return `<div class="orow" data-i="${i}"><input class="in oic" value="${esc(k.icon)}" maxlength="4" aria-label="Symbol"><input class="in onm" value="${esc(k.name)}" maxlength="30" aria-label="Name"><small>${n || ''}</small><button class="x" data-o="up" aria-label="Nach oben" ${i ? '' : 'disabled'}>▲</button><button class="x" data-o="down" aria-label="Nach unten" ${i < rkEdit.length - 1 ? '' : 'disabled'}>▼</button><button class="x" data-o="del" aria-label="Löschen">🗑</button></div>`; }).join('');
+}
+function readRkat() { $('rkList').querySelectorAll('.orow').forEach(r => { const k = rkEdit[+r.dataset.i]; k.icon = r.querySelector('.oic').value.trim() || '📖'; k.name = cap(r.querySelector('.onm').value) || k.name; }); }
+function saveRkat() {
+  readRkat(); if (!rkEdit.length) { toast('Mindestens eine Kategorie muss bleiben.'); return; }
+  const ids = new Set(rkEdit.map(k => k.id)), ops = [{ t: 'set', col: 'artikel', id: RKAT_DOC, data: { name: 'Rezept-Kategorien (Einstellung)', kategorien: rkEdit.map(({ id, name, icon }) => ({ id, name, icon })) } }];
+  rezepte().forEach(r => { if (!ids.has(r.kat)) ops.push({ t: 'set', col: 'artikel', id: r.id, merge: true, data: { kat: rkEdit[0].id } }); });
+  closeSheet(); commit(ops, 'Kategorien gespeichert' + (ops.length > 1 ? ', ' + (ops.length - 1) + ' Rezepte nach „' + rkEdit[0].name + '“ verschoben.' : '.'));
 }
 
 /* ---------- Bearbeiten-Fenster ---------- */
@@ -571,6 +665,26 @@ function wire() {
   $('zhSuche').oninput = () => { suche = $('zhSuche').value; renderZuhause(); };
   $('zhOrt').innerHTML = orteList().map(o => `<option value="${esc(o.name)}">${esc(o.icon + ' ' + o.name)}</option>`).join('');
   $('btnOrte').onclick = openOrte;
+  $('rzNeu').onclick = () => openRedit(null);
+  $('rzKatBtn').onclick = openRkat;
+  $('rzSuche').oninput = () => { rsuche = $('rzSuche').value; renderRezepte(); };
+  $('rzKats').onclick = e => { const b = e.target.closest('[data-rk]'); if (!b) return; rkat = b.dataset.rk; ls.set('ek_rkat', rkat); renderRezepte(); };
+  $('rzList').onclick = e => { const b = e.target.closest('[data-act]'), li = e.target.closest('[data-rz]'); if (!b || !li) return; b.dataset.act === 'redit' ? openRedit(li.dataset.rz) : openRview(li.dataset.rz); };
+  $('rvZutaten').onclick = e => { const li = e.target.closest('[data-zi]'); if (!li) return; const i = +li.dataset.zi; rsel.has(i) ? rsel.delete(i) : rsel.add(i); drawRview(); };
+  $('rvAdd').onclick = rezeptAufListe;
+  $('rvEdit').onclick = () => { const id = rview; closeSheet(); setTimeout(() => openRedit(id), 50); };
+  $('rvCopy').onclick = copyRezept;
+  $('reSave').onclick = saveRedit;
+  $('reDel').onclick = () => { if (!redit) return; const r = S.artikel.get(redit), id = redit; closeSheet(); commit([{ t: 'del', col: 'artikel', id }], '„' + (r?.name || 'Rezept') + '“ gelöscht.'); };
+  $('rkList').onclick = e => {
+    const b = e.target.closest('[data-o]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i; readRkat();
+    if (b.dataset.o === 'up' && i > 0) [rkEdit[i - 1], rkEdit[i]] = [rkEdit[i], rkEdit[i - 1]];
+    if (b.dataset.o === 'down' && i < rkEdit.length - 1) [rkEdit[i + 1], rkEdit[i]] = [rkEdit[i], rkEdit[i + 1]];
+    if (b.dataset.o === 'del') { if (rkEdit.length <= 1) { toast('Mindestens eine Kategorie muss bleiben.'); return; } rkEdit.splice(i, 1); }
+    drawRkat();
+  };
+  $('rkAdd').onclick = () => { readRkat(); const n = cap($('rkNeu').value); if (!n) return; if (rkEdit.some(k => k.name.toLowerCase() === n.toLowerCase())) { toast('Die Kategorie gibt es schon.'); return; } rkEdit.push({ id: 'k' + Date.now().toString(36), name: n, icon: $('rkNeuIcon').value.trim() || '📖' }); $('rkNeu').value = ''; $('rkNeuIcon').value = ''; drawRkat(); };
+  $('rkSave').onclick = saveRkat;
   $('orteList').onclick = e => {
     const b = e.target.closest('[data-o]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i; readOrte();
     if (b.dataset.o === 'up' && i > 0) [orteEdit[i - 1], orteEdit[i]] = [orteEdit[i], orteEdit[i - 1]];
@@ -649,7 +763,7 @@ async function main() {
   }
   if (!be) { showSetup('Die App ist noch nicht mit dem Online-Speicher verbunden (Firebase-Einrichtung fehlt).'); return; }
   const qp = new URLSearchParams(location.search);
-  if (['einkauf', 'zuhause', 'mehr'].includes(qp.get('tab'))) { tab = qp.get('tab'); ls.set('ek_tab', tab); }
+  if (['einkauf', 'zuhause', 'rezepte', 'mehr'].includes(qp.get('tab'))) { tab = qp.get('tab'); ls.set('ek_tab', tab); }
   if (qp.has('tab') || qp.has('neu')) history.replaceState(null, '', location.pathname);
   if (code) startHaushalt(); else showSetup();
   if (code && qp.get('neu')) setTimeout(() => $('ekIn').focus(), 300);

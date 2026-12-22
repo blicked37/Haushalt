@@ -78,6 +78,10 @@ details.ortg h3::after { content: " ▾"; } details.ortg:not([open]) h3::after {
 .orow .x:disabled { opacity: .35; }
 .orow .x { width: 38px; height: 42px; flex: none; font-size: 15px; }
 .orow .oic { flex-basis: 46px; }
+#rvZutaten .it.off .nm { color: var(--mut); }
+#rvZutaten .chk::before { border-color: var(--acc); }
+#rvZutaten .chk.sel::before { background: var(--acc); }
+.anl { white-space: pre-wrap; background: var(--chip); border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 15px; }
 details.grund { margin-top: 18px; }
 details.grund summary { list-style: none; cursor: pointer; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-weight: 600; min-height: 44px; }
 details.grund summary::-webkit-details-marker { display: none; }
@@ -186,6 +190,14 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
       <div id="zhList"></div>
     </section>
 
+    <section id="pg-rezepte" hidden>
+      <div class="sticky">
+        <div class="row"><input id="rzSuche" class="in" type="search" placeholder="🔍 Rezept oder Zutat suchen" aria-label="Rezepte suchen"><button class="btn" type="button" id="rzNeu">＋ Rezept</button></div>
+        <div class="row" style="margin-top:8px;align-items:center"><div id="rzKats" class="sugg laeden" style="flex:1;padding-top:0"></div><button class="btn sec" type="button" id="rzKatBtn" aria-label="Kategorien bearbeiten">✎</button></div>
+      </div>
+      <div id="rzList"></div>
+    </section>
+
     <section id="pg-mehr" hidden>
       <div class="card">
         <h2>Euer Haushaltscode</h2>
@@ -235,6 +247,7 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
   <nav class="nav">
     <button data-tab="einkauf"><span>🛒</span>Einkauf</button>
     <button data-tab="zuhause"><span>🏠</span>Zuhause</button>
+    <button data-tab="rezepte"><span>📖</span>Rezepte</button>
     <button data-tab="mehr"><span>⋯</span>Mehr</button>
   </nav>
 </div>
@@ -284,6 +297,35 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
   <div class="btns"><button class="btn wide" id="orteSave">Speichern</button></div>
 </div>
 
+<div class="sheet" id="sh-rview" hidden role="dialog" aria-modal="true">
+  <h2><span id="rvTitle"></span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <p class="hint" id="rvMeta"></p>
+  <p class="hint">Angekreuzt ist, was nicht zu Hause und nicht schon auf der Liste ist. Antippen zum Ändern.</p>
+  <div id="rvZutaten"></div>
+  <div class="btns"><button class="btn wide" id="rvAdd">🛒 Auf den Einkaufszettel</button></div>
+  <p id="rvHinweis" class="hint" hidden></p>
+  <div id="rvAnl" class="anl" hidden></div>
+  <div class="btns"><button class="btn sec" id="rvEdit">✎ Bearbeiten</button><button class="btn sec" id="rvCopy">Als Text kopieren</button></div>
+</div>
+
+<div class="sheet" id="sh-redit" hidden role="dialog" aria-modal="true">
+  <h2><span id="reTitle">Neues Rezept</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <label class="f" for="reName">Name</label><input id="reName" class="in" placeholder="z. B. Gemüsecurry" autocomplete="off">
+  <div class="row" style="margin-top:2px"><div style="flex:2"><label class="f" for="reKat">Kategorie</label><select id="reKat" class="in" style="width:100%"></select></div><div style="flex:1"><label class="f" for="rePort">Portionen</label><input id="rePort" class="in" inputmode="numeric" placeholder="4" style="width:100%"></div></div>
+  <label class="f" for="reZut">Zutaten – eine pro Zeile, Menge vorne</label><textarea id="reZut" class="in" rows="7" style="font:inherit" placeholder="400 ml Kokosmilch&#10;1 Zucchini&#10;2 Knoblauchzehen&#10;Currypaste"></textarea>
+  <label class="f" for="reAnl">Zubereitung (freiwillig)</label><textarea id="reAnl" class="in" rows="5" style="font:inherit;min-height:100px"></textarea>
+  <label class="f" for="reHinweis">Hinweis (freiwillig)</label><input id="reHinweis" class="in" placeholder="z. B. schmeckt am nächsten Tag noch besser" autocomplete="off">
+  <div class="btns"><button class="btn wide" id="reSave">Speichern</button><button class="btn danger" id="reDel" hidden>🗑 Rezept löschen</button></div>
+</div>
+
+<div class="sheet" id="sh-rkat" hidden role="dialog" aria-modal="true">
+  <h2><span>Rezept-Kategorien</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <p class="hint">Eigene Reiter für eure Rezepte. Reihenfolge mit ▲▼. Rezepte aus gelöschten Kategorien kommen in die erste.</p>
+  <div id="rkList"></div>
+  <div class="orow"><input class="in oic" id="rkNeuIcon" placeholder="🍲" maxlength="4" aria-label="Symbol"><input class="in onm" id="rkNeu" placeholder="Neue Kategorie, z. B. Frühstück" maxlength="30" aria-label="Neue Kategorie"><button class="btn" id="rkAdd" type="button">＋</button></div>
+  <div class="btns"><button class="btn wide" id="rkSave">Speichern</button></div>
+</div>
+
 <div class="sheet" id="sh-vorl" hidden role="dialog" aria-modal="true">
   <h2><span id="vTitle">Neue Vorliebe</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
@@ -304,6 +346,6 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=7"></script>
+<script type="module" src="app.js?v=8"></script>
 </body>
 </html>
