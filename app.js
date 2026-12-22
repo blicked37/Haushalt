@@ -1,0 +1,494 @@
+// Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
+import { firebaseConfig } from './config.js?v=1';
+
+const VERSION = '1 (22.12.2026)';
+const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
+const ORTE = ['Kühlschrank', 'Tiefkühler', 'Vorrat'];
+const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ls = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } }, del: k => { try { localStorage.removeItem(k); } catch { } } };
+
+/* ---------- Hilfen ---------- */
+const idOf = name => String(name).trim().toLowerCase()
+  .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+  .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+const cap = s => { s = String(s).trim().replace(/\s+/g, ' '); return s ? s[0].toUpperCase() + s.slice(1) : s; };
+const katOf = s => { const t = String(s || '').trim().toLowerCase(); if (!t) return ''; return KAT.find(k => k.toLowerCase() === t) || KAT.find(k => k.toLowerCase().startsWith(t)) || (t.includes('drogerie') || t.includes('haushalt') ? 'Drogerie & Haushalt' : t.includes('obst') || t.includes('gemüse') ? 'Obst & Gemüse' : t.includes('tiefk') ? 'Tiefkühl' : ''); };
+const ortOf = s => { const t = String(s || '').trim().toLowerCase(); if (!t) return ''; if (t.startsWith('kühls')) return 'Kühlschrank'; if (t.startsWith('tiefk') || t.startsWith('gefrier') || t.startsWith('froster') || t.startsWith('eisf')) return 'Tiefkühler'; if (t === 'vorrat' || t.startsWith('vorrats') || t.startsWith('speis') || t.startsWith('regal') || t.startsWith('schrank')) return 'Vorrat'; return ''; };
+const defaultOrt = kat => kat === 'Kühlregal' ? 'Kühlschrank' : kat === 'Tiefkühl' ? 'Tiefkühler' : 'Vorrat';
+const mergeMenge = (a, b) => { a = String(a || '').trim(); b = String(b || '').trim(); if (!a) return b; if (!b) return a; return a + ' + ' + b; };
+const today = () => new Date().toISOString().slice(0, 10);
+const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+const fmtDate = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' : '';
+const katIdx = k => { const i = KAT.indexOf(k); return i < 0 ? KAT.length - 1 : i; };
+const byName = (a, b) => a.name.localeCompare(b.name, 'de');
+
+// „2 Bananen“, „500 g Pilze“, „2 Packungen Tofu“ → { menge, name }
+const UNITS = 'kg|g|mg|liter|ml|cl|l|stück|stk|packungen|packung|pckg|pck|pkg|pack|dosen|dose|flaschen|flasche|becher|bund|gläser|glas|beutel|netze|netz|tüten|tüte|kisten|kiste|tafeln|tafel|scheiben|scheibe|köpfe|kopf|rollen|rolle|stangen|stange';
+const RE_MENGE = new RegExp('^((?:\\d+(?:[.,]\\d+)?|½|¼|¾|ein(?:e|en)?|halbe?s?)\\s*(?:x\\s*)?(?:(?:' + UNITS + ')\\.?(?=\\s))?)\\s+(.+)$', 'i');
+function splitMenge(txt) {
+  txt = String(txt).trim().replace(/\s+/g, ' ');
+  const m = RE_MENGE.exec(txt);
+  if (m && /\d|½|¼|¾/.test(m[1])) return { menge: m[1].trim(), name: cap(m[2]) };
+  return { menge: '', name: cap(txt) };
+}
+
+function neuerCode() {
+  const r = new Uint32Array(20); crypto.getRandomValues(r);
+  return Array.from(r, x => ALPHA[x % ALPHA.length]).join('');
+}
+const normCode = s => String(s || '').toUpperCase().split('').filter(c => ALPHA.includes(c)).join('');
+const fmtCode = c => (c || '').replace(/(.{4})(?=.)/g, '$1 ');
+
+/* ---------- Zustand ---------- */
+const S = { einkauf: new Map(), vorrat: new Map(), artikel: new Map(), loaded: false }; // artikel: feste Infos je Artikel (Laden, Notiz)
+let be = null, code = ls.get('ek_code', ''), stopListen = null;
+let status = { pending: false, cache: true };
+const hist = ls.get('ek_hist', {}); // id → { name, kategorie, ort } (nur auf diesem Gerät, für Vorschläge)
+function remember(d) {
+  if (!d?.name) return; const id = idOf(d.name); if (!id) return;
+  const h = hist[id] || (hist[id] = {}); h.name = d.name; if (d.kategorie) h.kategorie = d.kategorie; if (d.ort) h.ort = d.ort; h.t = Date.now();
+}
+let histTimer = 0; const saveHist = () => { clearTimeout(histTimer); histTimer = setTimeout(() => ls.set('ek_hist', hist), 500); };
+
+/* ---------- Schreiben mit Rückgängig ---------- */
+function commit(ops, undoText) {
+  if (!be || !code || !ops.length) return;
+  let undoOps = null;
+  if (undoText) {
+    const seen = new Set(); undoOps = [];
+    for (const o of ops) {
+      const k = o.col + '/' + o.id; if (seen.has(k)) continue; seen.add(k);
+      const prev = S[o.col].get(o.id);
+      if (prev) { const { geaendert, ...data } = prev; undoOps.push({ t: 'set', col: o.col, id: o.id, data }); }
+      else undoOps.push({ t: 'del', col: o.col, id: o.id });
+    }
+  }
+  applyLocal(ops);
+  be.commit(code, ops).catch(e => toast('Speichern fehlgeschlagen: ' + (e.code || e.message)));
+  if (undoText) toast(undoText, () => { applyLocal(undoOps); be.commit(code, undoOps).catch(e => toast('Rückgängig fehlgeschlagen: ' + (e.code || e.message))); });
+}
+// sofort sichtbar machen (Firebase meldet lokale Änderungen ohnehin gleich per onSnapshot – das hier ist nur die Sicherheit)
+function applyLocal(ops) {
+  for (const o of ops) {
+    if (o.t === 'del') S[o.col].delete(o.id);
+    else S[o.col].set(o.id, o.merge ? { ...(S[o.col].get(o.id) || {}), ...o.data } : { ...o.data });
+  }
+  render();
+}
+
+/* ---------- Toast ---------- */
+let toastTimer = 0;
+function toast(msg, undo) {
+  $('toastTxt').textContent = msg; $('toastUndo').hidden = !undo; $('toast').hidden = false;
+  $('toastUndo').onclick = () => { $('toast').hidden = true; undo && undo(); };
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').hidden = true; }, undo ? 7000 : 3500);
+}
+
+/* ---------- Einkauf ---------- */
+function addEinkauf(text) {
+  const parts = String(text).split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
+  const ops = []; const seen = new Map();
+  for (const p of parts) {
+    const { menge, name } = splitMenge(p); const id = idOf(name); if (!id) continue;
+    if (seen.has(id)) { const o = seen.get(id); o.data.menge = mergeMenge(o.data.menge, menge); continue; }
+    const ex = S.einkauf.get(id); let o;
+    if (ex && !ex.erledigt) o = { t: 'set', col: 'einkauf', id, merge: true, data: { menge: mergeMenge(ex.menge, menge) } };
+    else if (ex) o = { t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: false, menge: menge || ex.menge || '' } };
+    else {
+      const h = hist[id], v = S.vorrat.get(id);
+      o = { t: 'set', col: 'einkauf', id, data: { name: h?.name && !/\d/.test(name) ? h.name : name, menge, kategorie: h?.kategorie || v?.kategorie || 'Sonstiges', erledigt: false } };
+    }
+    seen.set(id, o); ops.push(o);
+  }
+  ops.forEach(o => o.data.name && remember(o.data)); saveHist();
+  commit(ops);
+  return ops.length;
+}
+function toggle(id) { const it = S.einkauf.get(id); if (it) commit([{ t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: !it.erledigt } }]); }
+
+function einkaufFertig() {
+  const done = [...S.einkauf.entries()].filter(([, it]) => it.erledigt);
+  if (!done.length) { toast('Noch nichts abgehakt.'); return; }
+  const ops = [];
+  for (const [id, it] of done) {
+    const v = S.vorrat.get(id);
+    if (v) ops.push({ t: 'set', col: 'vorrat', id, merge: true, data: { menge: v.immerDa && !v.menge ? (it.menge || '') : mergeMenge(v.menge, it.menge) } });
+    else ops.push({ t: 'set', col: 'vorrat', id, data: { name: it.name, menge: it.menge || '', kategorie: it.kategorie || 'Sonstiges', ort: hist[id]?.ort || defaultOrt(it.kategorie), immerDa: false } });
+    ops.push({ t: 'del', col: 'einkauf', id });
+  }
+  commit(ops, done.length + (done.length === 1 ? ' Artikel' : ' Artikel') + ' in den Vorrat verschoben.');
+}
+
+/* ---------- Zuhause ---------- */
+function addVorrat(text, ort) {
+  const parts = String(text).split(/[,\n;]+/).map(s => s.trim()).filter(Boolean); const ops = [];
+  for (const p of parts) {
+    const { menge, name } = splitMenge(p); const id = idOf(name); if (!id) continue;
+    const ex = S.vorrat.get(id);
+    if (ex) ops.push({ t: 'set', col: 'vorrat', id, merge: true, data: { menge: mergeMenge(ex.menge, menge), ...(ex.immerDa ? {} : { ort }) } });
+    else { const kat = hist[id]?.kategorie || S.einkauf.get(id)?.kategorie || 'Sonstiges'; ops.push({ t: 'set', col: 'vorrat', id, data: { name: hist[id]?.name && !/\d/.test(name) ? hist[id].name : name, menge, kategorie: kat, ort, immerDa: false } }); }
+  }
+  ops.forEach(o => o.data.name && remember(o.data)); saveHist();
+  commit(ops); return ops.length;
+}
+function istLeer(id) {
+  const v = S.vorrat.get(id); if (!v) return; const ops = [];
+  const e = S.einkauf.get(id);
+  if (!e) ops.push({ t: 'set', col: 'einkauf', id, data: { name: v.name, menge: '', kategorie: v.kategorie || 'Sonstiges', erledigt: false } });
+  else if (e.erledigt) ops.push({ t: 'set', col: 'einkauf', id, merge: true, data: { erledigt: false } });
+  if (v.immerDa) ops.push({ t: 'set', col: 'vorrat', id, merge: true, data: { menge: '' } });
+  else ops.push({ t: 'del', col: 'vorrat', id });
+  commit(ops, v.name + ' steht auf der Einkaufsliste.');
+}
+function aufgebraucht(id) { const v = S.vorrat.get(id); if (v) commit([{ t: 'del', col: 'vorrat', id }], v.name + ' entfernt.'); }
+
+/* ---------- Text-Format ---------- */
+const info = x => { const a = S.artikel.get(idOf(x.name)); if (!a) return ''; const t = [a.laden ? 'nur bei ' + a.laden : '', a.notiz].filter(Boolean).join(', '); return t ? ' [' + t.replace(/[\[\]\n]/g, ' ') + ']' : ''; };
+function exportText(which) {
+  const out = [];
+  const vor = [...S.vorrat.values()];
+  if (which !== 'einkauf') {
+    out.push('# Zuhause');
+    for (const o of ORTE) vor.filter(v => !v.immerDa && (v.ort || 'Vorrat') === o).sort((a, b) => katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b))
+      .forEach(v => out.push([v.name, v.menge || '', v.kategorie || '', v.ort || 'Vorrat'].join('; ') + (v.haltbarBis ? ' (haltbar bis ' + fmtDate(v.haltbarBis) + ')' : '') + info(v)));
+    out.push('# Grundvorrat');
+    vor.filter(v => v.immerDa).sort(byName).forEach(v => out.push(v.name + info(v)));
+  }
+  if (which !== 'bestand') {
+    out.push('# Einkauf');
+    [...S.einkauf.values()].filter(e => !e.erledigt).sort((a, b) => katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b))
+      .forEach(e => out.push([e.name, e.menge || '', e.kategorie || ''].join('; ') + info(e)));
+  }
+  return out.join('\n');
+}
+function parseText(txt) {
+  const res = { zuhause: [], grund: [], einkauf: [] }; let sec = 'einkauf';
+  for (let line of String(txt).split(/\r?\n/)) {
+    line = line.trim(); if (!line) continue;
+    if (line.startsWith('#')) {
+      const h = line.replace(/^#+/, '').trim().toLowerCase();
+      sec = h.startsWith('zuhause') || h.startsWith('bestand') || h.startsWith('kühl') ? 'zuhause' : h.startsWith('grund') ? 'grund' : 'einkauf'; continue;
+    }
+    line = line.replace(/^[-*•]\s*/, '').replace(/\s*\[[^\]]*\]\s*$/, '').replace(/\s*\(haltbar bis [^)]*\)\s*$/i, '');
+    const p = line.split(';').map(s => s.trim());
+    const name = cap(p[0]); if (!idOf(name)) continue;
+    let menge = '', kategorie = '', ort = '';
+    const rest = p.slice(1);
+    if (sec === 'einkauf') {
+      if (rest.length >= 2) { menge = rest[0]; kategorie = katOf(rest[1]); }
+      else if (rest.length === 1) { if (katOf(rest[0])) kategorie = katOf(rest[0]); else menge = rest[0]; }
+    } else {
+      if (rest.length >= 3) { menge = rest[0]; kategorie = katOf(rest[1]); ort = ortOf(rest[2]); }
+      else if (rest.length === 2) { ort = ortOf(rest[1]); if (katOf(rest[0]) && !ort) { kategorie = katOf(rest[0]); ort = ortOf(rest[1]); } else if (ort && katOf(rest[0])) kategorie = katOf(rest[0]); else menge = rest[0]; if (!ort && !kategorie) kategorie = katOf(rest[1]); }
+      else if (rest.length === 1) { if (ortOf(rest[0])) ort = ortOf(rest[0]); else if (katOf(rest[0])) kategorie = katOf(rest[0]); else menge = rest[0]; }
+    }
+    if (!kategorie) kategorie = hist[idOf(name)]?.kategorie || S.vorrat.get(idOf(name))?.kategorie || S.einkauf.get(idOf(name))?.kategorie || 'Sonstiges';
+    if (sec !== 'einkauf' && !ort) ort = sec === 'grund' ? 'Vorrat' : defaultOrt(kategorie);
+    res[sec].push({ name, menge, kategorie, ort });
+  }
+  return res;
+}
+function importOps(p) {
+  const ops = [];
+  for (const it of [...p.zuhause, ...p.grund.map(x => ({ ...x, immerDa: true }))]) {
+    const id = idOf(it.name), ex = S.vorrat.get(id);
+    const data = { name: it.name, kategorie: it.kategorie, ort: it.ort, immerDa: !!it.immerDa || !!ex?.immerDa };
+    if (it.menge || !ex) data.menge = it.menge || '';
+    ops.push({ t: 'set', col: 'vorrat', id, merge: true, data });
+  }
+  for (const it of p.einkauf) ops.push({ t: 'set', col: 'einkauf', id: idOf(it.name), merge: true, data: { name: it.name, menge: it.menge, kategorie: it.kategorie, erledigt: false } });
+  ops.forEach(o => remember(o.data)); saveHist();
+  return ops;
+}
+
+/* ---------- Rendern ---------- */
+let tab = ls.get('ek_tab', 'einkauf'), suche = '', ladenFilter = '';
+function render() {
+  if (!$('main')) return;
+  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  ['einkauf', 'zuhause', 'mehr'].forEach(t => { $('pg-' + t).hidden = t !== tab; });
+  renderStatus();
+  if (tab === 'einkauf') renderEinkauf(); else if (tab === 'zuhause') renderZuhause(); else renderMehr();
+}
+function renderStatus() {
+  const off = !navigator.onLine || (status.cache && !S.loaded);
+  const st = !navigator.onLine ? (status.pending ? 'offline – Änderungen werden nachgeholt' : 'offline') : status.pending ? 'Änderungen werden gesendet …' : status.cache ? 'verbinde …' : 'verbunden';
+  $('dot').className = 'dot ' + (!navigator.onLine ? 'off' : status.pending || status.cache ? 'wait' : 'ok');
+  $('dot').title = st; if ($('stTxt')) $('stTxt').textContent = st; void off;
+}
+function itemRow(col, id, it, extra = '') {
+  const done = col === 'einkauf' && it.erledigt;
+  const bis = it.haltbarBis ? `<span class="bis ${it.haltbarBis < today() ? 'weg' : it.haltbarBis <= addDays(today(), 3) ? 'bald' : ''}">bis ${esc(fmtDate(it.haltbarBis))}</span>` : '';
+  const a = S.artikel.get(id); if (a?.laden) extra += `<span class="laden">📍 ${esc(a.laden)}</span>`; if (a?.notiz) extra += `<span class="notiz">📝 ${esc(a.notiz)}</span>`;
+  return `<li class="it${done ? ' done' : ''}" data-col="${col}" data-id="${esc(id)}">
+    ${col === 'einkauf' ? `<button class="chk" data-act="toggle" aria-label="${done ? 'Haken entfernen' : 'Abhaken'}">${done ? '✓' : ''}</button>` : ''}
+    <button class="itx" data-act="${col === 'einkauf' ? 'toggle' : 'edit'}"><span class="nm">${esc(it.name)}</span>${it.menge ? `<span class="mg">${esc(it.menge)}</span>` : ''}${bis}${extra}</button>
+    <button class="more" data-act="edit" aria-label="Bearbeiten">⋯</button></li>`;
+}
+function renderEinkauf() {
+  const alle = [...S.einkauf.entries()].map(([id, it]) => ({ id, ...it }));
+  const laeden = [...new Set(alle.map(x => S.artikel.get(x.id)?.laden).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  if (ladenFilter && !laeden.includes(ladenFilter)) ladenFilter = '';
+  $('ekLaeden').hidden = !laeden.length;
+  $('ekLaeden').innerHTML = laeden.length ? [['', 'Alle'], ...laeden.map(l => [l, '📍 ' + l])].map(([v, t]) => `<button data-laden="${esc(v)}" class="${v === ladenFilter ? 'on' : ''}">${esc(t)}</button>`).join('') : '';
+  const all = ladenFilter ? alle.filter(x => { const l = S.artikel.get(x.id)?.laden; return !l || l === ladenFilter; }) : alle;
+  const open = all.filter(x => !x.erledigt), done = all.filter(x => x.erledigt).sort(byName);
+  let h = '';
+  if (ladenFilter) h += `<p class="hint">Zeigt Artikel für ${esc(ladenFilter)} und alle ohne festen Laden.</p>`;
+  if (!all.length) h += `<p class="leer">${S.loaded ? 'Die Einkaufsliste ist leer. Oben eintippen, mehrere mit Komma trennen.' : 'Lade …'}</p>`;
+  for (const k of KAT) {
+    const g = open.filter(x => (KAT.includes(x.kategorie) ? x.kategorie : 'Sonstiges') === k).sort(byName);
+    if (g.length) h += `<h3>${esc(k)} <small>${g.length}</small></h3><ul class="list">${g.map(x => itemRow('einkauf', x.id, x)).join('')}</ul>`;
+  }
+  if (done.length) h += `<h3 class="dh">Im Wagen <small>${done.length}</small></h3><ul class="list">${done.map(x => itemRow('einkauf', x.id, x)).join('')}</ul>`;
+  $('ekList').innerHTML = h;
+  $('btnFertig').hidden = !done.length; $('btnFertig').textContent = `✔ Einkauf fertig (${done.length} in den Vorrat)`;
+  $('ekCount').textContent = open.length ? open.length + ' offen' : '';
+  renderSugg();
+}
+function renderSugg() {
+  const v = $('ekIn').value, last = v.split(/[,\n]/).pop().trim();
+  const box = $('ekSugg');
+  if (last.length < 1) { box.innerHTML = ''; box.hidden = true; return; }
+  const q = splitMenge(last).name.toLowerCase(), qi = idOf(q);
+  const cand = new Map();
+  const add = (id, name, kat) => { if (!cand.has(id) && name.toLowerCase().includes(q)) cand.set(id, { id, name, kat }); };
+  Object.entries(hist).sort((a, b) => (b[1].t || 0) - (a[1].t || 0)).forEach(([id, h]) => add(id, h.name, h.kategorie));
+  S.vorrat.forEach((x, id) => add(id, x.name, x.kategorie));
+  const list = [...cand.values()].filter(c => !(S.einkauf.get(c.id) && !S.einkauf.get(c.id).erledigt)).slice(0, 8); void qi;
+  box.innerHTML = list.map(c => `<button data-sugg="${esc(c.name)}">${esc(c.name)}${c.kat ? `<small>${esc(c.kat)}</small>` : ''}</button>`).join('');
+  box.hidden = !list.length;
+}
+function renderZuhause() {
+  const q = suche.trim().toLowerCase();
+  const all = [...S.vorrat.entries()].map(([id, it]) => ({ id, ...it })).filter(x => !q || x.name.toLowerCase().includes(q));
+  const normal = all.filter(x => !x.immerDa), grund = all.filter(x => x.immerDa).sort(byName);
+  const grenze = addDays(today(), 3);
+  const bald = normal.filter(x => x.haltbarBis && x.haltbarBis <= grenze).sort((a, b) => a.haltbarBis.localeCompare(b.haltbarBis));
+  const sort = (a, b) => (a.haltbarBis || '9999').localeCompare(b.haltbarBis || '9999') || katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b);
+  let h = '';
+  if (!all.length) h = `<p class="leer">${q ? 'Nichts gefunden.' : S.loaded ? 'Noch nichts eingetragen. Oben hinzufügen oder unter „Mehr“ Text einfügen.' : 'Lade …'}</p>`;
+  if (bald.length) h += `<h3 class="warn">Bald aufbrauchen <small>${bald.length}</small></h3><ul class="list">${bald.map(x => itemRow('vorrat', x.id, x, `<span class="ort">${esc(x.ort || '')}</span>`)).join('')}</ul>`;
+  for (const o of ORTE) {
+    const g = normal.filter(x => (ORTE.includes(x.ort) ? x.ort : 'Vorrat') === o && !bald.includes(x)).sort(sort);
+    if (g.length) h += `<h3>${o === 'Kühlschrank' ? '🧊' : o === 'Tiefkühler' ? '❄️' : '🥫'} ${esc(o)} <small>${g.length}</small></h3><ul class="list">${g.map(x => itemRow('vorrat', x.id, x)).join('')}</ul>`;
+  }
+  if (grund.length) {
+    const open = ls.get('ek_grund', false) || !!q;
+    h += `<details class="grund" ${open ? 'open' : ''}><summary>Grundvorrat <small>${grund.length} · immer im Haus</small></summary><ul class="list">${grund.map(x => {
+      const auf = S.einkauf.get(x.id) && !S.einkauf.get(x.id).erledigt;
+      return `<li class="it" data-col="vorrat" data-id="${esc(x.id)}"><button class="itx" data-act="edit"><span class="nm">${esc(x.name)}</span>${auf ? '<span class="auf">🛒 auf der Liste</span>' : ''}${S.artikel.get(x.id)?.laden ? `<span class="laden">📍 ${esc(S.artikel.get(x.id).laden)}</span>` : ''}${S.artikel.get(x.id)?.notiz ? `<span class="notiz">📝 ${esc(S.artikel.get(x.id).notiz)}</span>` : ''}</button>${auf ? '' : '<button class="leerb" data-act="leer">Ist leer</button>'}<button class="more" data-act="edit" aria-label="Bearbeiten">⋯</button></li>`;
+    }).join('')}</ul></details>`;
+  }
+  $('zhList').innerHTML = h;
+  const g = $('zhList').querySelector('details.grund'); if (g) g.addEventListener('toggle', () => { if (!q) ls.set('ek_grund', g.open); });
+  $('zhCount').textContent = normal.length ? normal.length + ' Artikel' : '';
+}
+function renderMehr() {
+  $('codeTxt').textContent = fmtCode(code);
+  $('verTxt').textContent = 'Version ' + VERSION + (be ? ' · ' + (be.kind === 'firebase' ? 'Firebase' : 'Testspeicher') : '');
+  $('cnt').textContent = `${S.vorrat.size} Artikel zu Hause, ${[...S.einkauf.values()].filter(e => !e.erledigt).length} auf der Einkaufsliste`;
+  document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.theme === ls.get('ek_theme', 'auto')));
+}
+
+/* ---------- Bearbeiten-Fenster ---------- */
+let edit = null;
+function openEdit(col, id) {
+  const it = S[col].get(id); if (!it) return; edit = { col, id };
+  $('edTitle').textContent = it.name;
+  $('edMenge').value = it.menge || '';
+  $('edKat').innerHTML = KAT.map(k => `<option ${k === (it.kategorie || 'Sonstiges') ? 'selected' : ''}>${esc(k)}</option>`).join('');
+  const isV = col === 'vorrat';
+  $('edVorrat').hidden = !isV;
+  if (isV) {
+    $('edOrt').innerHTML = ORTE.map(o => `<option ${o === (it.ort || 'Vorrat') ? 'selected' : ''}>${o}</option>`).join('');
+    $('edBis').value = it.haltbarBis || ''; $('edGrund').checked = !!it.immerDa;
+  }
+  const a = S.artikel.get(id) || {};
+  $('edLaden').value = a.laden || ''; $('edNotiz').value = a.notiz || '';
+  $('ladenList').innerHTML = [...new Set(['Lidl', 'Aldi', 'Rewe', 'Edeka', 'Kaufland', 'Netto', 'Penny', 'dm', 'Rossmann', ...[...S.artikel.values()].map(x => x.laden).filter(Boolean)])].map(l => `<option value="${esc(l)}">`).join('');
+  $('edLeer').hidden = !isV; $('edAuf').hidden = !isV || !!it.immerDa;
+  $('edDel').textContent = isV ? '🗑 Ganz löschen' : '🗑 Von der Liste löschen';
+  $('edDel').hidden = isV && !it.immerDa;
+  openSheet('edit');
+}
+function saveEdit() {
+  if (!edit) return; const { col, id } = edit; const it = S[col].get(id); if (!it) return closeSheet();
+  const data = { menge: $('edMenge').value.trim(), kategorie: $('edKat').value };
+  if (col === 'vorrat') { data.ort = $('edOrt').value; data.haltbarBis = $('edBis').value || ''; data.immerDa = $('edGrund').checked; }
+  remember({ name: it.name, ...data }); saveHist();
+  const ops = [{ t: 'set', col, id, merge: true, data }];
+  const laden = $('edLaden').value.trim().replace(/\s+/g, ' '), notiz = $('edNotiz').value.trim(), a = S.artikel.get(id);
+  if (laden || notiz) { if (laden !== (a?.laden || '') || notiz !== (a?.notiz || '')) ops.push({ t: 'set', col: 'artikel', id, data: { name: it.name, laden, notiz } }); }
+  else if (a) ops.push({ t: 'del', col: 'artikel', id });
+  commit(ops); closeSheet();
+}
+
+/* ---------- Fenster (Sheets) mit Zurück-Geste ---------- */
+let sheetOpen = null, ignorePop = false;
+function openSheet(name) {
+  document.querySelectorAll('.sheet').forEach(s => s.hidden = s.id !== 'sh-' + name);
+  $('veil').hidden = false; sheetOpen = name; history.pushState({ sheet: name }, '');
+  setTimeout(() => $('sh-' + name).querySelector('input,textarea,select')?.focus?.({ preventScroll: true }), 50);
+  if (name === 'edit') document.activeElement?.blur?.();
+}
+function closeSheet(fromPop) {
+  if (!sheetOpen) return; sheetOpen = null; $('veil').hidden = true; document.querySelectorAll('.sheet').forEach(s => s.hidden = true);
+  if (!fromPop && history.state?.sheet) { ignorePop = true; history.back(); }
+}
+addEventListener('popstate', () => { if (ignorePop) { ignorePop = false; return; } if (sheetOpen) closeSheet(true); });
+
+/* ---------- Kopieren / Teilen / Datei ---------- */
+async function copy(txt, what) {
+  try { await navigator.clipboard.writeText(txt); toast(what + ' kopiert.'); }
+  catch { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); toast(what + ' kopiert.'); } catch { toast('Kopieren ging nicht.'); } t.remove(); }
+}
+function download(name, text, type) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+
+/* ---------- Start / Haushalt ---------- */
+function showSetup(msg, prefill) {
+  $('setup').hidden = false; $('app').hidden = true;
+  $('setupMsg').textContent = msg || ''; $('setupMsg').hidden = !msg;
+  if (prefill) $('joinIn').value = fmtCode(prefill);
+  $('setupBtns').hidden = !be;
+}
+function startHaushalt() {
+  $('setup').hidden = true; $('app').hidden = false;
+  if (stopListen) stopListen();
+  S.loaded = false; render();
+  stopListen = be.listen(code, data => {
+    S.einkauf = data.einkauf; S.vorrat = data.vorrat; S.artikel = data.artikel || new Map(); S.loaded = true;
+    S.einkauf.forEach(remember); S.vorrat.forEach(remember); saveHist();
+    if (!sheetOpen || sheetOpen !== 'edit') render(); else { render(); }
+  }, st => { status = st; renderStatus(); if (tab === 'mehr') renderMehr(); }, err => {
+    console.error(err);
+    if (err.code === 'permission-denied') { const c = code; showSetup('Kein Zugriff auf diesen Haushalt mehr (z. B. weil die Browserdaten gelöscht wurden). Bitte mit dem Code neu beitreten.', c); }
+    else toast('Abgleich-Fehler: ' + (err.code || err.message));
+  });
+}
+async function doCreate() {
+  if (!navigator.onLine) { showSetup('Zum Anlegen braucht es einmal Internet.'); return; }
+  $('btnNew').disabled = true; $('setupMsg').hidden = true;
+  try {
+    const c = neuerCode(); await be.create(c);
+    code = c; ls.set('ek_code', c); startHaushalt(); tab = 'mehr'; ls.set('ek_tab', tab); render();
+    toast('Haushalt angelegt. Teile den Code mit deiner Freundin.');
+  } catch (e) { showSetup('Anlegen ging nicht: ' + (e.code || e.message)); }
+  $('btnNew').disabled = false;
+}
+async function doJoin() {
+  const c = normCode($('joinIn').value);
+  if (c.length !== 20) { showSetup('Der Code hat 20 Zeichen (Buchstaben und Ziffern). Bitte prüfen.'); return; }
+  if (!navigator.onLine) { showSetup('Zum Beitreten braucht es einmal Internet.'); return; }
+  $('btnJoin').disabled = true; $('setupMsg').hidden = true;
+  try { await be.join(c); code = c; ls.set('ek_code', c); startHaushalt(); toast('Beigetreten – ihr teilt jetzt eine Liste.'); }
+  catch (e) { showSetup(e.code === 'not-found' ? 'Diesen Haushalt gibt es nicht. Code bitte genau prüfen.' : e.code === 'timeout' ? 'Keine Antwort vom Server – Internet prüfen und nochmal versuchen.' : 'Beitreten ging nicht: ' + (e.code || e.message)); }
+  $('btnJoin').disabled = false;
+}
+
+/* ---------- Thema ---------- */
+function applyTheme() { const t = ls.get('ek_theme', 'auto'); document.documentElement.dataset.theme = t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; }
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+
+/* ---------- Ereignisse ---------- */
+function wire() {
+  document.querySelectorAll('.nav button').forEach(b => b.onclick = () => { tab = b.dataset.tab; ls.set('ek_tab', tab); render(); scrollTo(0, 0); });
+  $('ekForm').onsubmit = e => { e.preventDefault(); const n = addEinkauf($('ekIn').value); if (n) { $('ekIn').value = ''; renderSugg(); } };
+  $('ekIn').oninput = renderSugg;
+  $('ekSugg').onclick = e => {
+    const b = e.target.closest('[data-sugg]'); if (!b) return;
+    const parts = $('ekIn').value.split(','); const last = parts.pop(); const { menge } = splitMenge(last.trim());
+    const rest = parts.join(',').trim();
+    addEinkauf((rest ? rest + ',' : '') + (menge ? menge + ' ' : '') + b.dataset.sugg); $('ekIn').value = ''; renderSugg(); $('ekIn').focus();
+  };
+  $('btnFertig').onclick = einkaufFertig;
+  $('ekLaeden').onclick = e => { const b = e.target.closest('[data-laden]'); if (!b) return; ladenFilter = b.dataset.laden; renderEinkauf(); };
+  const listClick = e => {
+    const b = e.target.closest('[data-act]'); if (!b) return; const li = b.closest('[data-id]'); if (!li) return;
+    const { col, id } = li.dataset;
+    if (b.dataset.act === 'toggle') toggle(id); else if (b.dataset.act === 'edit') openEdit(col, id); else if (b.dataset.act === 'leer') istLeer(id);
+  };
+  $('ekList').onclick = listClick; $('zhList').onclick = listClick;
+  $('zhForm').onsubmit = e => { e.preventDefault(); const n = addVorrat($('zhIn').value, $('zhOrt').value); if (n) { $('zhIn').value = ''; toast(n === 1 ? 'Eingetragen.' : n + ' Artikel eingetragen.'); } };
+  $('zhSuche').oninput = () => { suche = $('zhSuche').value; renderZuhause(); };
+  $('zhOrt').innerHTML = ORTE.map(o => `<option>${o}</option>`).join('');
+  // Bearbeiten
+  $('edSave').onclick = saveEdit;
+  $('edLeer').onclick = () => { const id = edit?.id; closeSheet(); id && istLeer(id); };
+  $('edAuf').onclick = () => { const id = edit?.id; closeSheet(); id && aufgebraucht(id); };
+  $('edDel').onclick = () => { if (!edit) return; const { col, id } = edit; const it = S[col].get(id); closeSheet(); if (it) commit([{ t: 'del', col, id }], it.name + ' gelöscht.'); };
+  document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => closeSheet());
+  $('veil').onclick = () => closeSheet();
+  // Mehr
+  $('btnCopyCode').onclick = () => copy(fmtCode(code), 'Code');
+  $('btnShareCode').onclick = async () => {
+    const text = 'Tritt meinem Haushalt bei: App öffnen → „Mit Code beitreten“ → ' + fmtCode(code) + '\n' + location.origin + location.pathname;
+    if (navigator.share) { try { await navigator.share({ title: 'Haushalt', text }); } catch { } } else copy(text, 'Einladung');
+  };
+  $('btnCopyBestand').onclick = () => copy(exportText('bestand'), 'Bestand');
+  $('btnCopyListe').onclick = () => copy(exportText('einkauf'), 'Einkaufsliste');
+  $('btnCopyAlles').onclick = () => copy(exportText('alles'), 'Alles');
+  $('btnPaste').onclick = () => { $('pasteIn').value = ''; $('pastePrev').innerHTML = ''; $('pasteSave').disabled = true; openSheet('paste'); };
+  $('pasteIn').oninput = () => {
+    const p = parseText($('pasteIn').value), n = p.zuhause.length + p.grund.length + p.einkauf.length;
+    const li = (arr, f) => arr.slice(0, 40).map(x => `<li>${f(x)}</li>`).join('') + (arr.length > 40 ? `<li>… und ${arr.length - 40} weitere</li>` : '');
+    $('pastePrev').innerHTML = !n ? '<p class="hint">Noch nichts erkannt.</p>' :
+      (p.zuhause.length ? `<h4>Zuhause (${p.zuhause.length})</h4><ul>${li(p.zuhause, x => `<b>${esc(x.name)}</b> ${esc(x.menge)} <small>${esc(x.kategorie)} · ${esc(x.ort)}</small>`)}</ul>` : '') +
+      (p.grund.length ? `<h4>Grundvorrat (${p.grund.length})</h4><ul>${li(p.grund, x => `<b>${esc(x.name)}</b>`)}</ul>` : '') +
+      (p.einkauf.length ? `<h4>Einkauf (${p.einkauf.length})</h4><ul>${li(p.einkauf, x => `<b>${esc(x.name)}</b> ${esc(x.menge)} <small>${esc(x.kategorie)}</small>`)}</ul>` : '');
+    $('pasteSave').disabled = !n; $('pasteSave').textContent = n ? `${n} Einträge übernehmen` : 'Übernehmen';
+  };
+  $('pasteSave').onclick = () => { const ops = importOps(parseText($('pasteIn').value)); closeSheet(); commit(ops, ops.length + ' Einträge übernommen.'); };
+  $('btnBackup').onclick = () => {
+    const strip = m => [...m.entries()].map(([id, d]) => { const { geaendert, ...x } = d; return { id, ...x }; });
+    download('Haushalt_Sicherung_' + today() + '.json', JSON.stringify({ app: 'haushalt', version: 1, datum: new Date().toISOString(), einkauf: strip(S.einkauf), vorrat: strip(S.vorrat), artikel: strip(S.artikel) }, null, 1), 'application/json');
+  };
+  $('fileBackup').onchange = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text()); if (d.app !== 'haushalt') throw new Error('keine Haushalt-Sicherung');
+      const ops = [];
+      for (const col of ['einkauf', 'vorrat', 'artikel']) for (const x of d[col] || []) { const { id, ...data } = x; const i = idOf(id || data.name); if (i && data.name) ops.push({ t: 'set', col, id: i, data }); }
+      if (!confirm(`Sicherung vom ${String(d.datum || '').slice(0, 10)} laden?\n${(d.vorrat || []).length} Vorrat, ${(d.einkauf || []).length} Einkauf.\nGleichnamige Einträge werden überschrieben, andere bleiben.`)) return;
+      commit(ops, ops.length + ' Einträge aus der Sicherung geladen.');
+    } catch (err) { toast('Sicherung nicht lesbar: ' + err.message); }
+  };
+  $('themeSeg').onclick = e => { const b = e.target.closest('[data-theme]'); if (!b) return; ls.set('ek_theme', b.dataset.theme); applyTheme(); renderMehr(); };
+  $('btnLeave').onclick = () => {
+    if (!confirm('Diesen Haushalt auf diesem Handy verlassen?\nDie Liste bleibt für die anderen erhalten. Mit dem Code kannst du jederzeit wieder beitreten – schreib ihn dir vorher auf.')) return;
+    if (stopListen) stopListen(); stopListen = null; ls.del('ek_code'); code = ''; S.einkauf = new Map(); S.vorrat = new Map(); S.artikel = new Map(); showSetup();
+  };
+  // Start
+  $('btnNew').onclick = doCreate;
+  $('joinForm').onsubmit = e => { e.preventDefault(); doJoin(); };
+  addEventListener('online', renderStatus); addEventListener('offline', renderStatus);
+}
+
+/* ---------- Los ---------- */
+async function main() {
+  applyTheme(); wire();
+  document.querySelectorAll('.ver').forEach(x => x.textContent = 'Version ' + VERSION);
+  try {
+    if (window.EK_TEST_BACKEND) be = await window.EK_TEST_BACKEND();
+    else if (firebaseConfig) be = await (await import('./backend-firebase.js?v=1')).create(firebaseConfig);
+  } catch (e) {
+    console.error(e);
+    showSetup(e.code === 'offline' ? 'Beim allerersten Start braucht die App Internet.' : 'Anmeldung beim Server ging nicht: ' + (e.code || e.message)); return;
+  }
+  if (!be) { showSetup('Die App ist noch nicht mit dem Online-Speicher verbunden (Firebase-Einrichtung fehlt).'); return; }
+  if (code) startHaushalt(); else showSetup();
+}
+main();
+
+if ('serviceWorker' in navigator && (!window.EK_TEST_BACKEND || window.EK_TEST_SW)) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !sheetOpen) location.reload(); });
+}

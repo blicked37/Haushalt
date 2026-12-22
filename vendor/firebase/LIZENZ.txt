@@ -1,0 +1,3 @@
+Firebase JavaScript SDK 13.5.1 (npm-Paket "firebase"), Apache License 2.0, Copyright Google LLC.
+https://github.com/firebase/firebase-js-sdk/blob/main/LICENSE
+Einzige Änderung: Die Import-Adresse von firebase-app.js zeigt auf ./firebase-app.js statt auf www.gstatic.com, damit die App offline startet.
