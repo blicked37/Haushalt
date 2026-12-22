@@ -1,7 +1,7 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '8 (22.12.2026)';
+const VERSION = '9 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
 const ORTE_STD = [{ id: 'k', name: 'Kühlschrank', icon: '🧊' }, { id: 't', name: 'Tiefkühler', icon: '❄️' }, { id: 'v', name: 'Vorrat', icon: '🥫' }];
 const ORTE_DOC = 'einstellungen-orte'; // eigene Orte liegen als artikel/einstellungen-orte (kein Regel-Update nötig)
@@ -291,17 +291,17 @@ function renderZuhause() {
   const sort = (a, b) => (a.haltbarBis || '9999').localeCompare(b.haltbarBis || '9999') || katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b);
   let h = '';
   if (!all.length) h = `<p class="leer">${q ? 'Nichts gefunden.' : S.loaded ? 'Noch nichts eingetragen. Oben hinzufügen oder unter „Mehr“ Text einfügen.' : 'Lade …'}</p>`;
-  if (bald.length) h += `<h3 class="warn">Bald aufbrauchen <small>${bald.length}</small></h3><ul class="list">${bald.map(x => itemRow('vorrat', x.id, x, `<span class="ort">${esc(x.ort || '')}</span>`)).join('')}</ul>`;
+  if (bald.length) h += `<details class="blk baldb" open><summary>⏰ Bald aufbrauchen <small>${bald.length} Artikel</small></summary><ul class="list">${bald.map(x => itemRow('vorrat', x.id, x, `<span class="ort">${esc(x.ort || '')}</span>`)).join('')}</ul></details>`;
   const on = orteNames(), zu = ls.get('ek_zu', []);
   for (const o of [...on, '']) {
     const g = normal.filter(x => (o ? (x.ort || on[0]) === o : !on.includes(x.ort || on[0])) && !bald.includes(x)).sort(sort);
     if (!g.length && (q || !o)) continue;
     const open = !!q || !zu.includes(o);
-    h += `<details class="ortg" data-ort="${esc(o)}" ${open ? 'open' : ''}><summary><h3>${o ? ortIcon(o) + ' ' + esc(o) : '📦 Ohne Ort'} <small>${g.length || 'leer'}</small></h3></summary>${g.length ? `<ul class="list">${g.map(x => itemRow('vorrat', x.id, x)).join('')}</ul>` : ''}</details>`;
+    h += `<details class="ortg blk${g.length ? '' : ' leer'}" data-ort="${esc(o)}" ${open ? 'open' : ''}><summary>${o ? ortIcon(o) + ' ' + esc(o) : '📦 Ohne Ort'} <small>${g.length ? g.length + (g.length === 1 ? ' Artikel' : ' Artikel') : 'leer'}</small></summary>${g.length ? `<ul class="list">${g.map(x => itemRow('vorrat', x.id, x)).join('')}</ul>` : ''}</details>`;
   }
   if (grund.length) {
     const open = ls.get('ek_grund', false) || !!q;
-    h += `<details class="grund" ${open ? 'open' : ''}><summary>Grundvorrat <small>${grund.length} · immer im Haus</small></summary><ul class="list">${grund.map(x => {
+    h += `<details class="grund blk" ${open ? 'open' : ''}><summary>Grundvorrat <small>${grund.length} · immer im Haus</small></summary><ul class="list">${grund.map(x => {
       const auf = S.einkauf.get(x.id) && !S.einkauf.get(x.id).erledigt;
       return `<li class="it" data-col="vorrat" data-id="${esc(x.id)}"><button class="itx" data-act="edit"><span class="nm">${esc(x.name)}</span>${auf ? '<span class="auf">🛒 auf der Liste</span>' : ''}${infoHTML(x.id)}</button>${auf ? '' : '<button class="leerb" data-act="leer">Ist leer</button>'}<button class="more" data-act="edit" aria-label="Bearbeiten">⋯</button></li>`;
     }).join('')}</ul></details>`;

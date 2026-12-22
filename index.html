@@ -68,9 +68,7 @@ h3.warn { color: var(--warn); }
 .leerb { flex: none; min-height: 36px; border: 1px solid var(--line); background: var(--chip); border-radius: 10px; padding: 4px 10px; font-size: 14px; }
 .leer { color: var(--mut); text-align: center; padding: 30px 16px; }
 #btnFertig { margin-top: 16px; }
-details.ortg summary { list-style: none; cursor: pointer; }
-details.ortg summary::-webkit-details-marker { display: none; }
-details.ortg h3::after { content: " ▾"; } details.ortg:not([open]) h3::after { content: " ▸"; }
+details.ortg { margin-top: 14px; }
 .orow { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .orow .oic { flex: 0 0 52px; text-align: center; padding: 8px 4px; }
 .orow .onm { flex: 1; }
@@ -83,13 +81,16 @@ details.ortg h3::after { content: " ▾"; } details.ortg:not([open]) h3::after {
 #rvZutaten .chk.sel::before { background: var(--acc); }
 .anl { white-space: pre-wrap; background: var(--chip); border-radius: 12px; padding: 12px; margin-top: 12px; font-size: 15px; }
 details.grund { margin-top: 18px; }
-details.grund summary { list-style: none; cursor: pointer; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-weight: 600; min-height: 44px; }
-details.grund summary::-webkit-details-marker { display: none; }
-details.grund summary::before { content: "▸ "; color: var(--mut); }
-details.grund[open] summary::before { content: "▾ "; }
-details.grund[open] summary { border-radius: 14px 14px 0 0; border-bottom: 0; }
-details.grund[open] .list { border-radius: 0 0 14px 14px; }
-details.grund small { color: var(--mut); font-weight: 400; margin-left: 6px; }
+details.blk summary { list-style: none; cursor: pointer; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-weight: 600; min-height: 44px; }
+details.blk summary::-webkit-details-marker { display: none; }
+details.blk summary::before { content: "▸ "; color: var(--mut); }
+details.blk[open] summary::before { content: "▾ "; }
+details.blk[open]:not(.leer) summary { border-radius: 14px 14px 0 0; border-bottom: 0; }
+details.blk[open] .list { border-radius: 0 0 14px 14px; }
+details.blk small { color: var(--mut); font-weight: 400; margin-left: 6px; }
+details.blk.leer summary { color: var(--mut); font-weight: 500; }
+details.baldb summary { color: var(--warn); }
+details.baldb { margin-top: 4px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin-top: 12px; }
 .card h2 { font-size: 17px; margin: 0 0 8px; }
 .hint { color: var(--mut); font-size: 14px; margin: 6px 0; }
@@ -346,6 +347,6 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=8"></script>
+<script type="module" src="app.js?v=9"></script>
 </body>
 </html>
