@@ -1,9 +1,10 @@
 // Haushalt – gemeinsame Einkaufsliste und Vorrat (Kühlschrank, Tiefkühler, Vorrat)
 import { firebaseConfig } from './config.js?v=2';
 
-const VERSION = '5 (22.12.2026)';
+const VERSION = '6 (22.12.2026)';
 const KAT = ['Obst & Gemüse', 'Brot', 'Kühlregal', 'Tiefkühl', 'Vorrat', 'Backen', 'Getränke', 'Drogerie & Haushalt', 'Sonstiges'];
-const ORTE = ['Kühlschrank', 'Tiefkühler', 'Vorrat'];
+const ORTE_STD = [{ id: 'k', name: 'Kühlschrank', icon: '🧊' }, { id: 't', name: 'Tiefkühler', icon: '❄️' }, { id: 'v', name: 'Vorrat', icon: '🥫' }];
+const ORTE_DOC = 'einstellungen-orte'; // eigene Orte liegen als artikel/einstellungen-orte (kein Regel-Update nötig)
 const ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 const $ = id => document.getElementById(id);
@@ -17,8 +18,11 @@ const idOf = name => String(name).trim().toLowerCase()
   .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
 const cap = s => { s = String(s).trim().replace(/\s+/g, ' '); return s ? s[0].toUpperCase() + s.slice(1) : s; };
 const katOf = s => { const t = String(s || '').trim().toLowerCase(); if (!t) return ''; return KAT.find(k => k.toLowerCase() === t) || KAT.find(k => k.toLowerCase().startsWith(t)) || (t.includes('drogerie') || t.includes('haushalt') ? 'Drogerie & Haushalt' : t.includes('obst') || t.includes('gemüse') ? 'Obst & Gemüse' : t.includes('tiefk') ? 'Tiefkühl' : ''); };
-const ortOf = s => { const t = String(s || '').trim().toLowerCase(); if (!t) return ''; if (t.startsWith('kühls')) return 'Kühlschrank'; if (t.startsWith('tiefk') || t.startsWith('gefrier') || t.startsWith('froster') || t.startsWith('eisf')) return 'Tiefkühler'; if (t === 'vorrat' || t.startsWith('vorrats') || t.startsWith('speis') || t.startsWith('regal') || t.startsWith('schrank')) return 'Vorrat'; return ''; };
-const defaultOrt = kat => kat === 'Kühlregal' ? 'Kühlschrank' : kat === 'Tiefkühl' ? 'Tiefkühler' : 'Vorrat';
+const orteList = () => { const o = S.artikel.get(ORTE_DOC)?.orte; return Array.isArray(o) && o.length ? o : ORTE_STD; };
+const orteNames = () => orteList().map(o => o.name);
+const ortIcon = n => orteList().find(o => o.name === n)?.icon || '📦';
+const ortOf = s => { const t = String(s || '').trim().toLowerCase(); if (!t) return ''; const own = orteNames().find(n => n.toLowerCase() === t) || orteNames().find(n => t.length >= 3 && n.toLowerCase().startsWith(t)); if (own) return own; if (t.startsWith('kühls')) return 'Kühlschrank'; if (t.startsWith('tiefk') || t.startsWith('gefrier') || t.startsWith('froster') || t.startsWith('eisf')) return 'Tiefkühler'; if (t === 'vorrat' || t.startsWith('vorrats') || t.startsWith('speis') || t.startsWith('regal') || t.startsWith('schrank')) return 'Vorrat'; return ''; };
+const defaultOrt = kat => { const n = orteNames(), w = kat === 'Kühlregal' ? 'Kühlschrank' : kat === 'Tiefkühl' ? 'Tiefkühler' : 'Vorrat'; return n.includes(w) ? w : n.find(x => /vorrat/i.test(x)) || n[0]; };
 const mergeMenge = (a, b) => { a = String(a || '').trim(); b = String(b || '').trim(); if (!a) return b; if (!b) return a; return a + ' + ' + b; };
 const today = () => new Date().toISOString().slice(0, 10);
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
@@ -161,8 +165,8 @@ function exportText(which) {
   const vor = [...S.vorrat.values()];
   if (which !== 'einkauf') {
     out.push('# Zuhause');
-    for (const o of ORTE) vor.filter(v => !v.immerDa && (v.ort || 'Vorrat') === o).sort((a, b) => katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b))
-      .forEach(v => out.push([v.name, v.menge || '', v.kategorie || '', v.ort || 'Vorrat'].join('; ') + (v.haltbarBis ? ' (haltbar bis ' + fmtDate(v.haltbarBis) + ')' : '') + info(v)));
+    const on = orteNames(); for (const o of [...on, '']) vor.filter(v => !v.immerDa && (o ? (v.ort || on[0]) === o : !on.includes(v.ort || on[0]))).sort((a, b) => katIdx(a.kategorie) - katIdx(b.kategorie) || byName(a, b))
+      .forEach(v => out.push([v.name, v.menge || '', v.kategorie || '', v.ort || on[0]].join('; ') + (v.haltbarBis ? ' (haltbar bis ' + fmtDate(v.haltbarBis) + ')' : '') + info(v)));
     out.push('# Grundvorrat');
     vor.filter(v => v.immerDa).sort(byName).forEach(v => out.push(v.name + info(v)));
   }
@@ -284,9 +288,12 @@ function renderZuhause() {
   let h = '';
   if (!all.length) h = `<p class="leer">${q ? 'Nichts gefunden.' : S.loaded ? 'Noch nichts eingetragen. Oben hinzufügen oder unter „Mehr“ Text einfügen.' : 'Lade …'}</p>`;
   if (bald.length) h += `<h3 class="warn">Bald aufbrauchen <small>${bald.length}</small></h3><ul class="list">${bald.map(x => itemRow('vorrat', x.id, x, `<span class="ort">${esc(x.ort || '')}</span>`)).join('')}</ul>`;
-  for (const o of ORTE) {
-    const g = normal.filter(x => (ORTE.includes(x.ort) ? x.ort : 'Vorrat') === o && !bald.includes(x)).sort(sort);
-    if (g.length) h += `<h3>${o === 'Kühlschrank' ? '🧊' : o === 'Tiefkühler' ? '❄️' : '🥫'} ${esc(o)} <small>${g.length}</small></h3><ul class="list">${g.map(x => itemRow('vorrat', x.id, x)).join('')}</ul>`;
+  const on = orteNames(), zu = ls.get('ek_zu', []);
+  for (const o of [...on, '']) {
+    const g = normal.filter(x => (o ? (x.ort || on[0]) === o : !on.includes(x.ort || on[0])) && !bald.includes(x)).sort(sort);
+    if (!g.length && (q || !o)) continue;
+    const open = !!q || !zu.includes(o);
+    h += `<details class="ortg" data-ort="${esc(o)}" ${open ? 'open' : ''}><summary><h3>${o ? ortIcon(o) + ' ' + esc(o) : '📦 Ohne Ort'} <small>${g.length || 'leer'}</small></h3></summary>${g.length ? `<ul class="list">${g.map(x => itemRow('vorrat', x.id, x)).join('')}</ul>` : ''}</details>`;
   }
   if (grund.length) {
     const open = ls.get('ek_grund', false) || !!q;
@@ -297,6 +304,8 @@ function renderZuhause() {
   }
   $('zhList').innerHTML = h;
   const g = $('zhList').querySelector('details.grund'); if (g) g.addEventListener('toggle', () => { if (!q) ls.set('ek_grund', g.open); });
+  $('zhList').querySelectorAll('details.ortg').forEach(d => d.addEventListener('toggle', () => { if (q) return; const z = new Set(ls.get('ek_zu', [])); d.open ? z.delete(d.dataset.ort) : z.add(d.dataset.ort); ls.set('ek_zu', [...z]); }));
+  const cur = $('zhOrt').value; $('zhOrt').innerHTML = orteList().map(o => `<option value="${esc(o.name)}" ${o.name === cur ? 'selected' : ''}>${esc(o.icon + ' ' + o.name)}</option>`).join('');
   $('zhCount').textContent = normal.length ? normal.length + ' Artikel' : '';
 }
 function renderVorl() {
@@ -330,6 +339,34 @@ function renderMehr() {
   document.querySelectorAll('#themeSeg button').forEach(b => b.classList.toggle('on', b.dataset.theme === ls.get('ek_theme', 'auto')));
 }
 
+/* ---------- Eigene Orte ---------- */
+let orteEdit = [];
+function openOrte() { orteEdit = orteList().map(o => ({ ...o, alt: o.name })); drawOrte(); openSheet('orte'); }
+function drawOrte() {
+  $('orteList').innerHTML = orteEdit.map((o, i) => {
+    const n = [...S.vorrat.values()].filter(v => !v.immerDa && (v.ort || orteNames()[0]) === (o.alt || '\u0000')).length;
+    return `<div class="orow" data-i="${i}"><input class="in oic" value="${esc(o.icon)}" maxlength="4" aria-label="Symbol"><input class="in onm" value="${esc(o.name)}" maxlength="30" aria-label="Name"><small>${n || ''}</small>
+      <button class="x" data-o="up" aria-label="Nach oben" ${i ? '' : 'disabled'}>▲</button><button class="x" data-o="down" aria-label="Nach unten" ${i < orteEdit.length - 1 ? '' : 'disabled'}>▼</button><button class="x" data-o="del" aria-label="Löschen">🗑</button></div>`;
+  }).join('');
+  const keep = $('orteTarget').value; $('orteTarget').innerHTML = orteEdit.map(o => `<option ${o.name === keep ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
+}
+function readOrte() { $('orteList').querySelectorAll('.orow').forEach(r => { const o = orteEdit[+r.dataset.i]; o.icon = r.querySelector('.oic').value.trim() || '📦'; o.name = cap(r.querySelector('.onm').value) || o.name; }); }
+function saveOrte() {
+  readOrte();
+  const names = orteEdit.map(o => o.name.toLowerCase()); if (new Set(names).size !== names.length) { toast('Zwei Orte heißen gleich.'); return; }
+  const ziel = orteEdit.find(o => o.name === $('orteTarget').value)?.name || orteEdit[0].name;
+  const ren = new Map(orteEdit.filter(o => o.alt && o.alt !== o.name).map(o => [o.alt, o.name]));
+  const bleibt = new Set(orteEdit.filter(o => o.alt).map(o => o.alt)), ops = [];
+  const altErst = orteNames()[0];
+  S.vorrat.forEach((v, id) => {
+    const cur = v.ort || altErst; let neu = null;
+    if (ren.has(cur)) neu = ren.get(cur); else if (!bleibt.has(cur) && !v.immerDa) neu = ziel;
+    if (neu && neu !== v.ort) ops.push({ t: 'set', col: 'vorrat', id, merge: true, data: { ort: neu } });
+  });
+  ops.unshift({ t: 'set', col: 'artikel', id: ORTE_DOC, data: { name: 'Orte (Einstellung)', orte: orteEdit.map(({ id, name, icon }) => ({ id, name, icon })) } });
+  closeSheet(); commit(ops, 'Orte gespeichert' + (ops.length > 1 ? ', ' + (ops.length - 1) + ' Artikel umsortiert.' : '.'));
+}
+
 /* ---------- Bearbeiten-Fenster ---------- */
 let edit = null;
 function openEdit(col, id) {
@@ -340,7 +377,8 @@ function openEdit(col, id) {
   const isV = col === 'vorrat';
   $('edVorrat').hidden = !isV;
   if (isV) {
-    $('edOrt').innerHTML = ORTE.map(o => `<option ${o === (it.ort || 'Vorrat') ? 'selected' : ''}>${o}</option>`).join('');
+    const on = orteNames(), io = on.includes(it.ort) ? it.ort : on[0];
+    $('edOrt').innerHTML = orteList().map(o => `<option value="${esc(o.name)}" ${o.name === io ? 'selected' : ''}>${esc(o.icon + ' ' + o.name)}</option>`).join('');
     $('edBis').value = it.haltbarBis || ''; $('edGrund').checked = !!it.immerDa;
   }
   const a = S.artikel.get(id) || {};
@@ -528,7 +566,17 @@ function wire() {
   $('ekList').onclick = listClick; $('zhList').onclick = listClick;
   $('zhForm').onsubmit = e => { e.preventDefault(); const n = addVorrat($('zhIn').value, $('zhOrt').value); if (n) { $('zhIn').value = ''; toast(n === 1 ? 'Eingetragen.' : n + ' Artikel eingetragen.'); } };
   $('zhSuche').oninput = () => { suche = $('zhSuche').value; renderZuhause(); };
-  $('zhOrt').innerHTML = ORTE.map(o => `<option>${o}</option>`).join('');
+  $('zhOrt').innerHTML = orteList().map(o => `<option value="${esc(o.name)}">${esc(o.icon + ' ' + o.name)}</option>`).join('');
+  $('btnOrte').onclick = openOrte;
+  $('orteList').onclick = e => {
+    const b = e.target.closest('[data-o]'); if (!b) return; const i = +b.closest('[data-i]').dataset.i; readOrte();
+    if (b.dataset.o === 'up' && i > 0) [orteEdit[i - 1], orteEdit[i]] = [orteEdit[i], orteEdit[i - 1]];
+    if (b.dataset.o === 'down' && i < orteEdit.length - 1) [orteEdit[i + 1], orteEdit[i]] = [orteEdit[i], orteEdit[i + 1]];
+    if (b.dataset.o === 'del') { if (orteEdit.length <= 1) { toast('Mindestens ein Ort muss bleiben.'); return; } orteEdit.splice(i, 1); }
+    drawOrte();
+  };
+  $('orteAdd').onclick = () => { readOrte(); const n = cap($('orteNeu').value); if (!n) return; if (orteEdit.some(o => o.name.toLowerCase() === n.toLowerCase())) { toast('Den Ort gibt es schon.'); return; } orteEdit.push({ id: 'o' + Date.now().toString(36), name: n, icon: $('orteNeuIcon').value.trim() || '📦' }); $('orteNeu').value = ''; $('orteNeuIcon').value = ''; drawOrte(); };
+  $('orteSave').onclick = saveOrte;
   // Bearbeiten
   $('edSave').onclick = saveEdit;
   $('edLeer').onclick = () => { const id = edit?.id; closeSheet(); id && istLeer(id); };

@@ -68,6 +68,16 @@ h3.warn { color: var(--warn); }
 .leerb { flex: none; min-height: 36px; border: 1px solid var(--line); background: var(--chip); border-radius: 10px; padding: 4px 10px; font-size: 14px; }
 .leer { color: var(--mut); text-align: center; padding: 30px 16px; }
 #btnFertig { margin-top: 16px; }
+details.ortg summary { list-style: none; cursor: pointer; }
+details.ortg summary::-webkit-details-marker { display: none; }
+details.ortg h3::after { content: " ▾"; } details.ortg:not([open]) h3::after { content: " ▸"; }
+.orow { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.orow .oic { flex: 0 0 52px; text-align: center; padding: 8px 4px; }
+.orow .onm { flex: 1; }
+.orow small { color: var(--mut); min-width: 18px; text-align: right; }
+.orow .x:disabled { opacity: .35; }
+.orow .x { width: 38px; height: 42px; flex: none; font-size: 15px; }
+.orow .oic { flex-basis: 46px; }
 details.grund { margin-top: 18px; }
 details.grund summary { list-style: none; cursor: pointer; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; font-weight: 600; min-height: 44px; }
 details.grund summary::-webkit-details-marker { display: none; }
@@ -170,7 +180,7 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
           <select id="zhOrt" class="in" style="flex:0 0 auto;max-width:36%;padding-left:8px;padding-right:4px" aria-label="Ort"></select>
           <button class="btn" aria-label="Hinzufügen">＋</button>
         </form>
-        <div class="row" style="margin-top:8px"><input id="zhSuche" class="in" type="search" placeholder="🔍 Suchen" aria-label="Suchen"></div>
+        <div class="row" style="margin-top:8px"><input id="zhSuche" class="in" type="search" placeholder="🔍 Suchen" aria-label="Suchen"><button class="btn sec" type="button" id="btnOrte">✎ Orte</button></div>
         <div id="zhCount" class="count"></div>
       </div>
       <div id="zhList"></div>
@@ -265,6 +275,15 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
   <p class="hint" style="font-size:12px">Produktdaten: Open Food Facts. Bekannte Produkte landen beim nächsten Scan sofort im Wagen.</p>
 </div>
 
+<div class="sheet" id="sh-orte" hidden role="dialog" aria-modal="true">
+  <h2><span>Orte zu Hause</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
+  <p class="hint">Eure eigenen Orte, z. B. Speicher oder Gewürzschrank. Reihenfolge mit ▲▼, Symbol und Name antippen zum Ändern. Gilt für euch beide.</p>
+  <div id="orteList"></div>
+  <div class="orow"><input class="in oic" id="orteNeuIcon" placeholder="🧂" maxlength="4" aria-label="Symbol für neuen Ort"><input class="in onm" id="orteNeu" placeholder="Neuer Ort, z. B. Speicher" maxlength="30" aria-label="Neuer Ort"><button class="btn" id="orteAdd" type="button">＋</button></div>
+  <label class="f" for="orteTarget">Artikel aus gelöschten Orten kommen nach</label><select id="orteTarget" class="in"></select>
+  <div class="btns"><button class="btn wide" id="orteSave">Speichern</button></div>
+</div>
+
 <div class="sheet" id="sh-vorl" hidden role="dialog" aria-modal="true">
   <h2><span id="vTitle">Neue Vorliebe</span><button class="x" data-close aria-label="Schließen">✕</button></h2>
   <label class="f" for="vName">Begriff bzw. Artikel</label><input id="vName" class="in" placeholder="z. B. Tofu, Schnitzel, Sojamilch" autocomplete="off">
@@ -285,6 +304,6 @@ body.sheeton #toast { bottom: auto; top: calc(10px + env(safe-area-inset-top)); 
 
 <div id="toast" hidden role="status"><span id="toastTxt"></span><button id="toastUndo" hidden>Rückgängig</button></div>
 
-<script type="module" src="app.js?v=5"></script>
+<script type="module" src="app.js?v=6"></script>
 </body>
 </html>
